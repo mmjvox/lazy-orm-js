@@ -1,0 +1,31 @@
+{
+  "mariadb_select": {
+    "sql": "SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (1,5,7,9)) AND (`active` = true)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > '2') ORDER BY `num1` DESC,`num2` DESC LIMIT 11 OFFSET 23 ;",
+    "trimmed": "SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (1,5,7,9)) AND (`active` = true)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > '2') ORDER BY `num1` DESC,`num2` DESC LIMIT 11 OFFSET 23 ;",
+    "pq": {"sql":"SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (?,?,?,?)) AND (`active` = ?)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > ?) ORDER BY `num1` DESC,`num2` DESC LIMIT ? OFFSET ? ;","params":[{"kind":"int","value":1},{"kind":"int","value":5},{"kind":"int","value":7},{"kind":"int","value":9},{"kind":"bool","value":true},{"kind":"int","value":2},{"kind":"int","value":11},{"kind":"int","value":23}]}
+  },
+  "postgres_insert": {
+    "sql": "INSERT INTO users (\"bio\",\"id\",\"name\",\"payload\") VALUES (NULL,'9007199254740993','Alice','Þ­¾ï') ;",
+    "pq": {"sql":"INSERT INTO users (\"bio\",\"id\",\"name\",\"payload\") VALUES ($1,$2,$3,$4) ;","params":[{"kind":"null","value":null},{"kind":"int","value":9007199254740993},{"kind":"string","value":"Alice"},{"kind":"blob","value":[222,173,190,239]}]}
+  },
+  "sqlite_update": {
+    "sql": "UPDATE items SET `count`='42',`title`='Updated' WHERE (`id` = '7') ;",
+    "pq": {"sql":"UPDATE items SET `count`=?,`title`=? WHERE (`id` = ?) ;","params":[{"kind":"int","value":42},{"kind":"string","value":"Updated"},{"kind":"int","value":7}]}
+  },
+  "mariadb_bulk_insert": {"sql":"INSERT INTO users (`id`,`name`) VALUES (?,?),(?,?) ;","params":[{"kind":"int","value":1},{"kind":"string","value":"A"},{"kind":"int","value":2},{"kind":"string","value":"B"}]},
+  "mariadb_bulk_update_sql": "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`; \nCREATE TEMPORARY TABLE `lazyormtemp_users` LIKE `users`; \nINSERT INTO `lazyormtemp_users` (`id`,`name`) VALUES ('1','A2'),('2','B2') ; \nUPDATE `users` t JOIN `lazyormtemp_users` u ON t.`id` = u.`id` SET t.`name` = u.`name` ; \nDROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`;",
+  "mariadb_join": {
+    "sql": "SELECT \n`users`.`id`, \n`users`.`name`, \n`orders`.`total` \nFROM `users` \nLEFT JOIN `orders` ON `users`.`id` = `orders`.`user_id` \n;",
+    "trimmed": "SELECT \n`users`.`id`, \n`users`.`name`, \n`orders`.`total` \nFROM `users` \nLEFT JOIN `orders` ON `users`.`id` = `orders`.`user_id` \n;"
+  },
+  "tx_mariadb": "START TRANSACTION; INSERT INTO logs (`msg`) VALUES ('hello') ; COMMIT;",
+  "tx_postgres": "BEGIN TRANSACTION; INSERT INTO logs (\"msg\") VALUES ('hello') ; COMMIT TRANSACTION;",
+  "tx_sqlite": "BEGIN TRANSACTION; INSERT INTO logs (`msg`) VALUES ('hello') ; COMMIT;",
+  "raw_scan": {
+    "valid": true,
+    "token_count": 2,
+    "numbered_2": true,
+    "numbered_1": false,
+    "positional_2": false
+  }
+}

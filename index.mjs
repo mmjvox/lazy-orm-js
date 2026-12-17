@@ -28,6 +28,7 @@ import {
   SqliteLazy,
   ParameterizedQuery,
   RawQuery,
+  RawScanResult,
 } from './lib/LazyOrm.mjs';
 import { JoinAbstract, JoinMariadb } from './lib/Join.mjs';
 import {
@@ -81,6 +82,7 @@ export {
   SqliteLazy,
   ParameterizedQuery,
   RawQuery,
+  RawScanResult,
 
   // Joins
   JoinAbstract,
