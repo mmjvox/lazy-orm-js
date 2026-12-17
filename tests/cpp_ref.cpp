@@ -8,6 +8,10 @@
 #include "TransactionSqlite.h"
 #include "LazyTransaction.h"
 #include "RawQueryHelper.h"
+#include "WhereFilterPostgre.h"
+#include "DbList.h"
+#include "Result.h"
+#include "ResultRow.h"
 
 #include <cstdint>
 #include <iostream>
@@ -294,7 +298,200 @@ int main() {
                   << "    \"numbered_2\": " << (LazyOrm::RawQuery::numberedContractSatisfied(scan, 2) ? "true" : "false") << ",\n"
                   << "    \"numbered_1\": " << (LazyOrm::RawQuery::numberedContractSatisfied(scan, 1) ? "true" : "false") << ",\n"
                   << "    \"positional_2\": " << (LazyOrm::RawQuery::positionalContractSatisfied(scan, 2) ? "true" : "false") << "\n"
-                  << "  }\n";
+                  << "  },\n";
+    }
+
+    // 10. Phase 2 Public API & Semantic Parity Fixtures
+    {
+        std::cout << "  \"phase2_audit\": {\n";
+
+        // 10a. Version & DbVariant embedded-NUL, formatting, alterations
+        LazyOrm::DbVariant nulStr(std::string("ab\0cd", 5));
+        LazyOrm::DbVariant backtickId("col_name");
+        LazyOrm::DbVariant cleanFn("[func]COUNT(*)");
+        LazyOrm::DbVariant bestMatch("12345");
+        bestMatch.alterStringToBestMatchType();
+        LazyOrm::DbVariant strNum("3.5");
+        strNum.alterStringToNumber();
+        LazyOrm::DbVariant u64Small(static_cast<unsigned long long>(42ULL));
+
+        std::cout << "    \"version\": " << jsonEscape(LazyOrm::AbstractLazy::version) << ",\n"
+                  << "    \"nul_str\": {\"len\":" << nulStr.length() << ",\"str\":" << jsonEscape(nulStr.toString()) << "},\n"
+                  << "    \"backtick\": " << jsonEscape(backtickId.setBackTick()) << ",\n"
+                  << "    \"double_quote\": " << jsonEscape(backtickId.setDoubleQuote()) << ",\n"
+                  << "    \"quote\": " << jsonEscape(backtickId.setQuote()) << ",\n"
+                  << "    \"clean_fn\": " << jsonEscape(cleanFn.toCleanString()) << ",\n"
+                  << "    \"best_match\": " << variantToJson(bestMatch) << ",\n"
+                  << "    \"str_to_num\": " << variantToJson(strNum) << ",\n"
+                  << "    \"u64_small\": {\"typeName\":" << jsonEscape(u64Small.typeName()) << ",\"val\":" << variantToJson(u64Small) << "},\n";
+
+        // 10b. Brace-nested WhereFilter, WhereFilterPostgre, and operator= append
+        LazyOrm::WhereFilter braceWf = {
+            {
+                {"age", ">=", 18},
+                {"OR"},
+                {"role", "=", "admin"}
+            },
+            {"AND NOT"},
+            {"deleted", "=", true}
+        };
+        LazyOrm::WhereFilterPostgre braceWfPg(braceWf);
+        LazyOrm::WhereFilter assignedWf({"a", "=", 1});
+        assignedWf = LazyOrm::WhereFilter({"b", "=", 2});
+
+        std::cout << "    \"brace_where_maria\": " << jsonEscape(braceWf.toString()) << ",\n"
+                  << "    \"brace_where_pg\": " << jsonEscape(braceWfPg.toString()) << ",\n"
+                  << "    \"assigned_where\": " << jsonEscape(assignedWf.toString()) << ",\n";
+
+        // 10c. Filtering classes: tagged setFilter, reserved workflow, dialect copy conversion
+        LazyOrm::MariadbFilteringLazy mfTagged;
+        mfTagged.setFilter({"orderby_desc", "num1", "num2"});
+        mfTagged.setFilter({"groupby", "g1", "g2"});
+        mfTagged.setFilter({"limit", 5, 10});
+        LazyOrm::PostgreFilteringLazy pfConverted(mfTagged);
+        LazyOrm::SqliteFilteringLazy sfConverted(pfConverted);
+
+        LazyOrm::MariadbFilteringLazy mfReserved;
+        mfReserved[LazyOrm::Filters::ORDERBY_ASC] = LazyOrm::FilterVariant(std::vector<LazyOrm::DbVariant>{"c1", "c2"});
+        mfReserved.setFilterForReserved({
+            {LazyOrm::Filters::GROUPBY, LazyOrm::FilterVariant("g_res")},
+            {LazyOrm::Filters::LIMIT, LazyOrm::FilterVariant(std::vector<LazyOrm::DbVariant>{20, 40})}
+        });
+
+        std::cout << "    \"filter_tagged_maria\": " << jsonEscape(mfTagged.filter_conditions_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"filter_converted_pg\": " << jsonEscape(pfConverted.filter_conditions_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"filter_converted_sqlite\": " << jsonEscape(sfConverted.filter_conditions_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"filter_reserved_maria\": " << jsonEscape(mfReserved.filter_conditions_with_trim_consecutive_spaces()) << ",\n";
+
+        // 10d. Query types: SELECT_DISTINCT, INSERT_UPDATE, INSERT_IGNORE, CONTAINS, COUNT, RAW_QUERY, conversions, where/having mutation
+        LazyOrm::MariadbLazy qDist("users", LazyOrm::SELECT);
+        qDist.setProperties({"name", "role"});
+        qDist.enableDistinctSelect(true);
+
+        LazyOrm::PostgreLazy qUpsert("users", LazyOrm::INSERT_UPDATE);
+        qUpsert.setUniqueKeys({"email"});
+        qUpsert.setProperty("email", "a@b.com");
+        qUpsert.setProperty("name", "Ada");
+
+        LazyOrm::SqliteLazy qIgnore("users", LazyOrm::INSERT_IGNORE);
+        qIgnore.setProperty("id", 1);
+        qIgnore.setProperty("name", "Ada");
+
+        LazyOrm::PostgreLazy qContains("users", LazyOrm::CONTAINS);
+        qContains.setNestedWhere(LazyOrm::WhereFilter({"id", "=", 9}));
+
+        LazyOrm::MariadbLazy qCount("users", LazyOrm::SELECT);
+        qCount.setCountType({"id", "[DISTINCT]role"});
+        qCount.setProperty("COUNT(score)", "");
+        qCount["COUNT(literal_col)"] = "kept";
+
+        LazyOrm::PostgreLazy qRawPg("SELECT $2 AS second_val, $1 AS first_val", LazyOrm::RAW_QUERY);
+        qRawPg.setProperty("p1", 100);
+        qRawPg.setProperty("p2", "hello");
+
+        LazyOrm::MariadbLazy qRawMa("SELECT ? FROM users WHERE id = ?", LazyOrm::RAW_QUERY);
+        qRawMa << "*";
+        qRawMa.setProperty("z_id", 77);
+
+        // Conversion constructor preservation (MariaDB -> PostgreSQL -> Sqlite3 -> Generic)
+        LazyOrm::MariadbLazy srcConv("orders", LazyOrm::SELECT);
+        srcConv.setProperties({"id", "total"});
+        srcConv.setNestedWhere(LazyOrm::WhereFilter({"total", ">", 50}));
+        srcConv[LazyOrm::Filters::ORDERBY_DESC].setFilter(LazyOrm::Filters::ORDERBY_DESC, {"id"});
+        srcConv[LazyOrm::Filters::LIMIT].setFilter(LazyOrm::Filters::LIMIT, {5});
+        LazyOrm::PostgreLazy pgFromMa(srcConv);
+        LazyOrm::SqliteLazy sqFromPg(pgFromMa);
+        LazyOrm::LazyOrm genFromSq(sqFromPg);
+
+        // setNestedWhere vs operator[](WHERE) duplicate append & clear
+        LazyOrm::MariadbLazy qWhereMut("items", LazyOrm::SELECT);
+        qWhereMut << "id";
+        LazyOrm::WhereFilter sameCond({"id", ">", 1});
+        qWhereMut.setNestedWhere(sameCond);
+        qWhereMut.setNestedWhere(sameCond); // idempotent when mWhereFilter == sameCond
+        const std::string afterSetTwice = qWhereMut.queryString();
+        qWhereMut[LazyOrm::WHERE] = sameCond; // unconditional append!
+        const std::string afterSubscriptAppend = qWhereMut.queryString();
+        qWhereMut[LazyOrm::WHERE].setWhereFilterVector({}); // clear!
+        const std::string afterClear = qWhereMut.queryString();
+
+        std::cout << "    \"select_distinct\": " << jsonEscape(qDist.queryString()) << ",\n"
+                  << "    \"pg_upsert\": " << pqToJson(qUpsert.buildParameterized()) << ",\n"
+                  << "    \"sqlite_insert_ignore\": " << pqToJson(qIgnore.buildParameterized()) << ",\n"
+                  << "    \"pg_contains\": " << pqToJson(qContains.buildParameterized()) << ",\n"
+                  << "    \"count_select_sql\": " << jsonEscape(qCount.queryString()) << ",\n"
+                  << "    \"raw_pg\": {\"sql\":" << jsonEscape(qRawPg.queryString()) << ",\"pq\":" << pqToJson(qRawPg.buildParameterized()) << "},\n"
+                  << "    \"raw_ma\": {\"sql\":" << jsonEscape(qRawMa.queryString()) << ",\"pq\":" << pqToJson(qRawMa.buildParameterized()) << "},\n"
+                  << "    \"conv_pg_pq\": " << pqToJson(pgFromMa.buildParameterized()) << ",\n"
+                  << "    \"conv_sq_pq\": " << pqToJson(sqFromPg.buildParameterized()) << ",\n"
+                  << "    \"conv_gen_ma_sql\": " << jsonEscape(genFromSq.queryString(LazyOrm::LazyOrm::MariaDB)) << ",\n"
+                  << "    \"where_set_twice\": " << jsonEscape(afterSetTwice) << ",\n"
+                  << "    \"where_subscript_append\": " << jsonEscape(afterSubscriptAppend) << ",\n"
+                  << "    \"where_cleared\": " << jsonEscape(afterClear) << ",\n";
+
+        // 10e. JoinMariadb: Joined struct, InnerJoin + CrossJoin, propertiesToJoinedString, joinedToString, operator=
+        LazyOrm::MariadbLazy jUsers("users", LazyOrm::SELECT);
+        jUsers.setProperties({"id", "name"});
+        LazyOrm::MariadbLazy jOrders("orders", LazyOrm::SELECT);
+        jOrders.setProperties({"total"});
+        LazyOrm::MariadbLazy jFlags("flags", LazyOrm::SELECT);
+        jFlags.setProperties({"flag"});
+
+        LazyOrm::Joined j1(LazyOrm::InnerJoin, jOrders, "user_id", "id");
+        LazyOrm::Joined j2(LazyOrm::CrossJoin, jFlags, "", "");
+        LazyOrm::JoinMariadb jm;
+        jm[LazyOrm::Primary] = jUsers;
+        jm[LazyOrm::Joins] = {j1, j2};
+        LazyOrm::JoinMariadb jmCopy;
+        jmCopy = jm;
+
+        std::cout << "    \"join_props_str\": " << jsonEscape(jm.propertiesToJoinedString(jUsers)) << ",\n"
+                  << "    \"join_j1_str\": " << jsonEscape(jm.joinedToString(j1)) << ",\n"
+                  << "    \"join_j2_str\": " << jsonEscape(jm.joinedToString(j2)) << ",\n"
+                  << "    \"join_assigned_sql\": " << jsonEscape(jmCopy.queryString()) << ",\n";
+
+        // 10f. Transactions: initializer_list ctor, cross-DBMS conversion ctor, queryStringWithoutBegining
+        LazyOrm::LazyOrm tq1;
+        tq1.setTableName("audit");
+        tq1.setQueryType(LazyOrm::INSERT);
+        tq1.setProperty("step", 1);
+        LazyOrm::LazyOrm tq2;
+        tq2.setTableName("audit");
+        tq2.setQueryType(LazyOrm::INSERT);
+        tq2.setProperty("step", 2);
+
+        LazyOrm::TransactionMariadb txInit({tq1, tq2});
+        LazyOrm::TransactionPostgre txFromMa(txInit);
+        LazyOrm::LazyTransaction txGen({tq1, tq2});
+
+        std::cout << "    \"tx_init_ma_no_begin\": " << jsonEscape(txInit.queryStringWithoutBegining()) << ",\n"
+                  << "    \"tx_conv_pg_sql\": " << jsonEscape(txFromMa.queryString()) << ",\n"
+                  << "    \"tx_gen_sq_no_begin\": " << jsonEscape(txGen.queryStringWithoutBegining(LazyOrm::LazyTransaction::Sqlite3)) << ",\n";
+
+        // 10g. Result & ResultRow: schema attachment via value(outOfBounds), columnName(outOfBounds), resize(count, row), toString
+        LazyOrm::Result res;
+        res.setQueryState(LazyOrm::QuerySuccess);
+        res.setColumnNames({"id", "name"});
+        LazyOrm::ResultRow r0;
+        r0.insert("id", 10);
+        r0.insert("name", "Alice");
+        res.push_back(r0);
+
+        LazyOrm::ResultRow oob = res.value(99);
+        oob.insert("name", "SchemaAttached");
+
+        LazyOrm::ResultRow fillRow;
+        fillRow.insert("id", 20);
+        fillRow.insert("name", "Filled");
+        res.resize(3, fillRow);
+
+        std::cout << "    \"res_col_oob\": " << jsonEscape(res.columnName(99)) << ",\n"
+                  << "    \"res_r0_by_idx\": " << variantToJson(res.at(0).value(1ULL)) << ",\n"
+                  << "    \"res_r0_fallback\": " << variantToJson(res.at(0).value("missing", LazyOrm::DbVariant("fb"))) << ",\n"
+                  << "    \"res_oob_attached_idx1\": " << variantToJson(oob.at(1ULL)) << ",\n"
+                  << "    \"res_resized_str\": " << jsonEscape(res.toString()) << "\n";
+
+        std::cout << "  }\n";
     }
 
     std::cout << "}\n";

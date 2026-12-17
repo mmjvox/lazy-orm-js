@@ -6,13 +6,19 @@ import {
   Query,
   Filters,
   Where,
+  NestedWhere,
   Having,
   JoinRole,
   QueryState,
   VariantKind,
+  Count,
+  Primary_Key,
+  Unique_Keys,
+  Primary,
+  Joins,
 } from './lib/native.mjs';
 import { DbVariant, DbList } from './lib/DbVariant.mjs';
-import { WhereFilter, HavingFilter } from './lib/WhereFilter.mjs';
+import { WhereFilter, WhereFilterPostgre, HavingFilter } from './lib/WhereFilter.mjs';
 import {
   FilteringAbstractLazy,
   FilteringLazy,
@@ -30,7 +36,7 @@ import {
   RawQuery,
   RawScanResult,
 } from './lib/LazyOrm.mjs';
-import { JoinAbstract, JoinMariadb } from './lib/Join.mjs';
+import { Joined, JoinAbstract, JoinMariadb } from './lib/Join.mjs';
 import {
   Transaction,
   LazyTransaction,
@@ -49,17 +55,23 @@ export function libraryVersion() {
 }
 
 export {
-  // Enums
+  // Enums & Tag Constants
   Status,
   DBMS_TYPE,
   BuilderKind,
   Query,
   Filters,
   Where,
+  NestedWhere,
   Having,
   JoinRole,
   QueryState,
   VariantKind,
+  Count,
+  Primary_Key,
+  Unique_Keys,
+  Primary,
+  Joins,
 
   // Variant & Data Model
   DbVariant,
@@ -67,6 +79,7 @@ export {
 
   // Filters
   WhereFilter,
+  WhereFilterPostgre,
   HavingFilter,
   FilteringAbstractLazy,
   FilteringLazy,
@@ -85,6 +98,7 @@ export {
   RawScanResult,
 
   // Joins
+  Joined,
   JoinAbstract,
   JoinMariadb,
 
