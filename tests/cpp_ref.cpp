@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <iostream>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <vector>
 #include <string>
@@ -46,10 +47,10 @@ static std::string variantToJson(const LazyOrm::DbVariant &v) {
         return std::string("{\"kind\":\"bool\",\"value\":") + (v.toBool() ? "true" : "false") + "}";
     }
     if (std::holds_alternative<LazyOrm::SignedIntegerVariant>(v)) {
-        return "{\"kind\":\"int\",\"value\":" + std::to_string(v.toLongLong()) + "}";
+        return "{\"kind\":\"int\",\"value\":" + jsonEscape(std::to_string(v.toLongLong())) + "}";
     }
     if (std::holds_alternative<LazyOrm::UnsignedIntegerVariant>(v)) {
-        return "{\"kind\":\"uint\",\"value\":" + std::to_string(v.toULongLong()) + "}";
+        return "{\"kind\":\"uint\",\"value\":" + jsonEscape(std::to_string(v.toULongLong())) + "}";
     }
     if (std::holds_alternative<LazyOrm::SignedFloatingPointVariant>(v)) {
         std::ostringstream oss;
@@ -81,6 +82,22 @@ static std::string pqToJson(const LazyOrm::ParameterizedQuery &pq) {
     return oss.str();
 }
 
+static LazyOrm::HavingFilter buildDeepHavingFilter() {
+    LazyOrm::HavingFilter c1({LazyOrm::DbVariant("[func]COUNT(*)"), LazyOrm::DbVariant(">"), LazyOrm::DbVariant(2)});
+    LazyOrm::HavingFilter c2({LazyOrm::DbVariant("[func]SUM(score)"), LazyOrm::DbVariant(">="), LazyOrm::DbVariant(9007199254740993LL)});
+    LazyOrm::HavingFilter c3({LazyOrm::DbVariant("[func]AVG(score)"), LazyOrm::DbVariant("<"), LazyOrm::DbVariant(5)});
+    LazyOrm::HavingFilter innerRight1({c2, LazyOrm::HavingFilter("OR"), c3});
+    LazyOrm::HavingFilter leftBranch({c1, LazyOrm::HavingFilter("AND"), innerRight1});
+
+    LazyOrm::HavingFilter c4({LazyOrm::DbVariant("[func]MIN(age)"), LazyOrm::DbVariant("<"), LazyOrm::DbVariant(18)});
+    LazyOrm::HavingFilter c5({LazyOrm::DbVariant("[func]MAX(age)"), LazyOrm::DbVariant(">"), LazyOrm::DbVariant(65)});
+    LazyOrm::HavingFilter c6({LazyOrm::DbVariant("status"), LazyOrm::DbVariant("="), LazyOrm::DbVariant("vip")});
+    LazyOrm::HavingFilter innerRight2({c5, LazyOrm::HavingFilter("OR"), c6});
+    LazyOrm::HavingFilter rightBranch({c4, LazyOrm::HavingFilter("AND"), innerRight2});
+
+    return LazyOrm::HavingFilter({leftBranch, LazyOrm::HavingFilter("OR NOT"), rightBranch});
+}
+
 int main() {
     std::cout << "{\n";
 
@@ -106,13 +123,17 @@ int main() {
                   << "  },\n";
     }
 
-    // 2. PostgreLazy INSERT with int64, blob, null, string
+    // 2. PostgreLazy INSERT with signed/unsigned 64-bit ints, bool, blob, null, string, safe int
     {
         LazyOrm::PostgreLazy q("users", LazyOrm::INSERT);
-        q.setProperty("id", int64_t(9007199254740993LL));
-        q.setProperty("name", "Alice");
+        q.setProperty("active", true);
         q.setProperty("bio", LazyOrm::DbVariant{});
+        q.setProperty("flags", static_cast<unsigned long long>(18446744073709551615ULL));
+        q.setProperty("id", static_cast<long long>(9007199254740993LL));
+        q.setProperty("name", "Alice");
+        q.setProperty("offset_val", static_cast<long long>(-9007199254740993LL));
         q.setProperty("payload", LazyOrm::BlobType{std::byte{0xde}, std::byte{0xad}, std::byte{0xbe}, std::byte{0xef}});
+        q.setProperty("score", 42);
 
         std::cout << "  \"postgres_insert\": {\n"
                   << "    \"sql\": " << jsonEscape(q.queryString()) << ",\n"
@@ -120,7 +141,80 @@ int main() {
                   << "  },\n";
     }
 
-    // 3. SqliteLazy UPDATE with WHERE
+    // 3. Nested HAVING parity (MariaDB & PostgreSQL, plus grouping distinction)
+    {
+        const LazyOrm::HavingFilter deepHf = buildDeepHavingFilter();
+
+        LazyOrm::MariadbLazy ma("student", LazyOrm::SELECT);
+        ma.setProperties({"name", "status"});
+        ma[LazyOrm::Filters::GROUPBY].setFilter(LazyOrm::Filters::GROUPBY, {"name", "status"});
+        ma.setNestedHaving(deepHf);
+
+        LazyOrm::PostgreLazy pg("student", LazyOrm::SELECT);
+        pg.setProperties({"name", "status"});
+        pg[LazyOrm::Filters::GROUPBY].setFilter(LazyOrm::Filters::GROUPBY, {"name", "status"});
+        pg.setNestedHaving(deepHf);
+
+        // Grouping distinction: ((A AND B) OR C) vs (A AND (B OR C))
+        LazyOrm::HavingFilter a({LazyOrm::DbVariant("[func]COUNT(*)"), LazyOrm::DbVariant(">"), LazyOrm::DbVariant(1)});
+        LazyOrm::HavingFilter b({LazyOrm::DbVariant("status"), LazyOrm::DbVariant("="), LazyOrm::DbVariant("active")});
+        LazyOrm::HavingFilter c({LazyOrm::DbVariant("role"), LazyOrm::DbVariant("="), LazyOrm::DbVariant("admin")});
+
+        LazyOrm::HavingFilter leftGrouped({LazyOrm::HavingFilter({a, LazyOrm::HavingFilter("AND"), b}), LazyOrm::HavingFilter("OR"), c});
+        LazyOrm::HavingFilter rightGrouped({a, LazyOrm::HavingFilter("AND"), LazyOrm::HavingFilter({b, LazyOrm::HavingFilter("OR"), c})});
+
+        LazyOrm::MariadbLazy qLeft("users", LazyOrm::SELECT);
+        qLeft.setProperties({"status", "role"});
+        qLeft[LazyOrm::Filters::GROUPBY].setFilter(LazyOrm::Filters::GROUPBY, {"status", "role"});
+        qLeft.setNestedHaving(leftGrouped);
+
+        LazyOrm::MariadbLazy qRight("users", LazyOrm::SELECT);
+        qRight.setProperties({"status", "role"});
+        qRight[LazyOrm::Filters::GROUPBY].setFilter(LazyOrm::Filters::GROUPBY, {"status", "role"});
+        qRight.setNestedHaving(rightGrouped);
+
+        std::cout << "  \"nested_having\": {\n"
+                  << "    \"having_str\": " << jsonEscape(deepHf.toString()) << ",\n"
+                  << "    \"mariadb_sql\": " << jsonEscape(ma.queryString()) << ",\n"
+                  << "    \"mariadb_trimmed\": " << jsonEscape(ma.query_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"mariadb_pq\": " << pqToJson(ma.buildParameterized()) << ",\n"
+                  << "    \"postgres_sql\": " << jsonEscape(pg.queryString()) << ",\n"
+                  << "    \"postgres_trimmed\": " << jsonEscape(pg.query_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"postgres_pq\": " << pqToJson(pg.buildParameterized()) << ",\n"
+                  << "    \"left_grouped_sql\": " << jsonEscape(qLeft.query_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"left_grouped_pq\": " << pqToJson(qLeft.buildParameterized()) << ",\n"
+                  << "    \"right_grouped_sql\": " << jsonEscape(qRight.query_with_trim_consecutive_spaces()) << ",\n"
+                  << "    \"right_grouped_pq\": " << pqToJson(qRight.buildParameterized()) << "\n"
+                  << "  },\n";
+    }
+
+    // 4. Canonical C++ Row (std::map<DbVariant, DbVariant>) with colliding-string Variant keys
+    {
+        std::map<LazyOrm::DbVariant, LazyOrm::DbVariant> row;
+        row[LazyOrm::DbVariant(1)] = LazyOrm::DbVariant("int-one");
+        row[LazyOrm::DbVariant(std::string("1"))] = LazyOrm::DbVariant("str-one");
+        row[LazyOrm::DbVariant(true)] = LazyOrm::DbVariant("bool-true");
+        row[LazyOrm::DbVariant(std::string("true"))] = LazyOrm::DbVariant("str-true");
+        row[LazyOrm::DbVariant(false)] = LazyOrm::DbVariant(false);
+        row[LazyOrm::DbVariant(std::string("false"))] = LazyOrm::DbVariant{};
+        row[LazyOrm::DbVariant(static_cast<long long>(9007199254740993LL))] = LazyOrm::DbVariant(static_cast<long long>(9223372036854775807LL));
+        row[LazyOrm::DbVariant(static_cast<unsigned long long>(18446744073709551615ULL))] = LazyOrm::DbVariant(LazyOrm::BlobType{std::byte{0xca}, std::byte{0xfe}});
+
+        std::cout << "  \"variant_row\": {\n"
+                  << "    \"size\": " << row.size() << ",\n"
+                  << "    \"entries\": [\n";
+        size_t idx = 0;
+        for (const auto &kv : row) {
+            if (idx > 0) std::cout << ",\n";
+            std::cout << "      {\"key\":" << variantToJson(kv.first)
+                      << ",\"value\":" << variantToJson(kv.second) << "}";
+            ++idx;
+        }
+        std::cout << "\n    ]\n"
+                  << "  },\n";
+    }
+
+    // 5. SqliteLazy UPDATE with WHERE
     {
         LazyOrm::SqliteLazy q("items", LazyOrm::UPDATE);
         q.setProperty("title", "Updated");
@@ -133,7 +227,7 @@ int main() {
                   << "  },\n";
     }
 
-    // 4. MariadbLazy BULK_INSERT and BULK_UPDATE
+    // 6. MariadbLazy BULK_INSERT and BULK_UPDATE
     {
         LazyOrm::MariadbLazy bulkIns("users", LazyOrm::BULK_INSERT);
         bulkIns.setProperties({
@@ -152,7 +246,7 @@ int main() {
         std::cout << "  \"mariadb_bulk_update_sql\": " << jsonEscape(bulkUpd.queryString()) << ",\n";
     }
 
-    // 5. JoinMariadb
+    // 7. JoinMariadb
     {
         LazyOrm::MariadbLazy primary("users", LazyOrm::SELECT);
         primary.setProperties({"id", "name"});
@@ -169,7 +263,7 @@ int main() {
                   << "  },\n";
     }
 
-    // 6. Transactions
+    // 8. Transactions
     {
         LazyOrm::MariadbLazy q1("logs", LazyOrm::INSERT);
         q1.setProperty("msg", "hello");
@@ -191,7 +285,7 @@ int main() {
         std::cout << "  \"tx_sqlite\": " << jsonEscape(txS.query_with_trim_consecutive_spaces()) << ",\n";
     }
 
-    // 7. RawQuery scan
+    // 9. RawQuery scan
     {
         auto scan = LazyOrm::RawQuery::scan("SELECT * FROM users WHERE id = $1 AND name = $2", LazyOrm::RawQuery::Dialect::PostgreSQL);
         std::cout << "  \"raw_scan\": {\n"

@@ -23,46 +23,132 @@ import {
   TransactionPostgre,
   TransactionSqlite,
 } from '../index.mjs';
-import { c } from '../lib/native.mjs';
+import { c, checkStatus } from '../lib/native.mjs';
 import { createNativeRow, readNativeRow } from '../lib/DbVariant.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cppRef = JSON.parse(fs.readFileSync(path.join(__dirname, 'cpp_ref_expected.json'), 'utf8'));
 
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+function serializeVariant(v) {
+  switch (v.kind()) {
+    case VariantKind.NULL:
+      return { kind: 'null', value: null };
+    case VariantKind.BOOL:
+      return { kind: 'bool', value: v.toBool() };
+    case VariantKind.INT: {
+      const bi = v.toInt64();
+      const value = bi >= MIN_SAFE_BIGINT && bi <= MAX_SAFE_BIGINT ? Number(bi) : bi;
+      return { kind: 'int', value };
+    }
+    case VariantKind.UINT: {
+      const bi = v.toUInt64();
+      const value = bi <= MAX_SAFE_BIGINT ? Number(bi) : bi;
+      return { kind: 'uint', value };
+    }
+    case VariantKind.DOUBLE:
+      return { kind: 'double', value: v.toDouble() };
+    case VariantKind.BLOB:
+      return { kind: 'blob', value: Array.from(v.toBlob()) };
+    default:
+      return { kind: 'string', value: v.toString() };
+  }
+}
+
 function serializeParams(pq) {
   const params = pq.params;
   return params.map((v) => {
     try {
-      switch (v.kind()) {
-        case VariantKind.NULL:
-          return { kind: 'null', value: null };
-        case VariantKind.BOOL:
-          return { kind: 'bool', value: v.toBool() };
-        case VariantKind.INT:
-          return { kind: 'int', value: Number(v.toInt64()) === v.toJS() ? v.toJS() : v.toInt64() };
-        case VariantKind.UINT:
-          return { kind: 'uint', value: Number(v.toUInt64()) === v.toJS() ? v.toJS() : v.toUInt64() };
-        case VariantKind.DOUBLE:
-          return { kind: 'double', value: v.toDouble() };
-        case VariantKind.BLOB:
-          return { kind: 'blob', value: Array.from(v.toBlob()) };
-        default:
-          return { kind: 'string', value: v.toString() };
-      }
+      return serializeVariant(v);
     } finally {
       v.destroy();
     }
   });
 }
 
-function normalizeExpectedParams(expectedParams) {
-  return expectedParams.map((p) => {
-    if ((p.kind === 'int' || p.kind === 'uint') && !Number.isSafeInteger(p.value)) {
-      return { kind: p.kind, value: BigInt(p.value) };
+function normalizeExpectedVariant(p) {
+  if (p.kind === 'int' || p.kind === 'uint') {
+    if (typeof p.value !== 'string') {
+      throw new TypeError(`Expected decimal string for ${p.kind} in C++ reference JSON`);
     }
-    return p;
-  });
+    const bi = BigInt(p.value);
+    const value = bi >= MIN_SAFE_BIGINT && bi <= MAX_SAFE_BIGINT ? Number(bi) : bi;
+    return { kind: p.kind, value };
+  }
+  return p;
 }
+
+function normalizeExpectedParams(expectedParams) {
+  return expectedParams.map(normalizeExpectedVariant);
+}
+
+function expectedVariantToJS(normalized) {
+  if (normalized.kind === 'blob') {
+    return new Uint8Array(normalized.value);
+  }
+  return normalized.value;
+}
+
+function buildDeepHavingFilterJS() {
+  const c1 = new HavingFilter(['[func]COUNT(*)', '>', 2]);
+  const c2 = new HavingFilter(['[func]SUM(score)', '>=', 9007199254740993n]);
+  const c3 = new HavingFilter(['[func]AVG(score)', '<', 5]);
+  const innerRight1 = new HavingFilter([c2, new HavingFilter('OR'), c3]);
+  const leftBranch = new HavingFilter([c1, new HavingFilter('AND'), innerRight1]);
+
+  const c4 = new HavingFilter(['[func]MIN(age)', '<', 18]);
+  const c5 = new HavingFilter(['[func]MAX(age)', '>', 65]);
+  const c6 = new HavingFilter(['status', '=', 'vip']);
+  const innerRight2 = new HavingFilter([c5, new HavingFilter('OR'), c6]);
+  const rightBranch = new HavingFilter([c4, new HavingFilter('AND'), innerRight2]);
+
+  const root = new HavingFilter([leftBranch, new HavingFilter('OR NOT'), rightBranch]);
+  rightBranch.destroy();
+  innerRight2.destroy();
+  c6.destroy();
+  c5.destroy();
+  c4.destroy();
+  leftBranch.destroy();
+  innerRight1.destroy();
+  c3.destroy();
+  c2.destroy();
+  c1.destroy();
+  return root;
+}
+
+test('Regression: 64-bit integer precision preserved as decimal strings in C++ reference JSON', () => {
+  const rawParams = cppRef.postgres_insert.pq.params;
+  const uintParam = rawParams.find((p) => p.kind === 'uint');
+  const posInt64Param = rawParams.find((p) => p.kind === 'int' && p.value === '9007199254740993');
+  const negInt64Param = rawParams.find((p) => p.kind === 'int' && p.value === '-9007199254740993');
+  const safeIntParam = rawParams.find((p) => p.kind === 'int' && p.value === '42');
+
+  assert.ok(uintParam);
+  assert.is(typeof uintParam.value, 'string');
+  assert.is(uintParam.value, '18446744073709551615');
+
+  assert.ok(posInt64Param);
+  assert.is(typeof posInt64Param.value, 'string');
+  assert.ok(negInt64Param);
+  assert.is(typeof negInt64Param.value, 'string');
+  assert.ok(safeIntParam);
+  assert.is(typeof safeIntParam.value, 'string');
+
+  const normUint = normalizeExpectedVariant(uintParam);
+  const normPos = normalizeExpectedVariant(posInt64Param);
+  const normNeg = normalizeExpectedVariant(negInt64Param);
+  const normSafe = normalizeExpectedVariant(safeIntParam);
+
+  assert.equal(normUint, { kind: 'uint', value: 18446744073709551615n });
+  assert.equal(normPos, { kind: 'int', value: 9007199254740993n });
+  assert.is.not(normPos.value, 9007199254740992n);
+  assert.equal(normNeg, { kind: 'int', value: -9007199254740993n });
+  assert.is.not(normNeg.value, -9007199254740992n);
+  assert.equal(normSafe, { kind: 'int', value: 42 });
+  assert.is(typeof normSafe.value, 'number');
+});
 
 test('C++/JS parity: MariadbLazy SELECT with nested WHERE, HAVING, GROUP BY, ORDER BY, LIMIT', () => {
   const q = new MariadbLazy('student', Query.SELECT);
@@ -95,24 +181,185 @@ test('C++/JS parity: MariadbLazy SELECT with nested WHERE, HAVING, GROUP BY, ORD
   q.destroy();
 });
 
-test('C++/JS parity: PostgreLazy INSERT with 64-bit int, blob, null, string', () => {
+test('C++/JS parity: PostgreLazy INSERT compared directly against C++ reference', () => {
   const q = new PostgreLazy('users', Query.INSERT);
+  q.setProperty('active', true);
+  q.setProperty('bio', null);
+  q.setProperty('flags', 18446744073709551615n);
   q.setProperty('id', 9007199254740993n);
   q.setProperty('name', 'Alice');
-  q.setProperty('bio', null);
+  q.setProperty('offset_val', -9007199254740993n);
   q.setProperty('payload', new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+  q.setProperty('score', 42);
+
+  assert.is(q.queryString(), cppRef.postgres_insert.sql);
 
   const pq = q.buildParameterized();
   assert.is(pq.sql, cppRef.postgres_insert.pq.sql);
-  assert.equal(serializeParams(pq), [
-    { kind: 'null', value: null },
-    { kind: 'int', value: 9007199254740993n },
-    { kind: 'string', value: 'Alice' },
-    { kind: 'blob', value: [0xde, 0xad, 0xbe, 0xef] },
-  ]);
+
+  const actualParams = serializeParams(pq);
+  const expectedParams = normalizeExpectedParams(cppRef.postgres_insert.pq.params);
+  assert.equal(actualParams, expectedParams);
+
+  // Verify parameter order sensitivity
+  const swapped = expectedParams.slice();
+  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+  assert.not.equal(actualParams, swapped);
 
   pq.destroy();
   q.destroy();
+});
+
+test('C++/JS parity: Nested HAVING composition and grouping across MariaDB and PostgreSQL', () => {
+  const deepHf = buildDeepHavingFilterJS();
+  assert.is(deepHf.toString(), cppRef.nested_having.having_str);
+
+  const ma = new MariadbLazy('student', Query.SELECT);
+  ma.setProperties(['name', 'status']);
+  ma.setFilter(Filters.GROUPBY, ['name', 'status']);
+  ma.setNestedHaving(deepHf);
+
+  assert.is(ma.queryString(), cppRef.nested_having.mariadb_sql);
+  assert.is(ma.query_with_trim_consecutive_spaces(), cppRef.nested_having.mariadb_trimmed);
+  const maPq = ma.buildParameterized();
+  assert.is(maPq.sql, cppRef.nested_having.mariadb_pq.sql);
+  assert.equal(serializeParams(maPq), normalizeExpectedParams(cppRef.nested_having.mariadb_pq.params));
+
+  const pg = new PostgreLazy('student', Query.SELECT);
+  pg.setProperties(['name', 'status']);
+  pg.setFilter(Filters.GROUPBY, ['name', 'status']);
+  pg.setNestedHaving(deepHf);
+
+  assert.is(pg.queryString(), cppRef.nested_having.postgres_sql);
+  assert.is(pg.query_with_trim_consecutive_spaces(), cppRef.nested_having.postgres_trimmed);
+  const pgPq = pg.buildParameterized();
+  assert.is(pgPq.sql, cppRef.nested_having.postgres_pq.sql);
+  assert.equal(serializeParams(pgPq), normalizeExpectedParams(cppRef.nested_having.postgres_pq.params));
+
+  // Verify nested grouping distinction: ((A AND B) OR C) vs (A AND (B OR C))
+  const a = new HavingFilter(['[func]COUNT(*)', '>', 1]);
+  const b = new HavingFilter(['status', '=', 'active']);
+  const condC = new HavingFilter(['role', '=', 'admin']);
+
+  const ab = new HavingFilter([a, new HavingFilter('AND'), b]);
+  const leftGrouped = new HavingFilter([ab, new HavingFilter('OR'), condC]);
+
+  const bc = new HavingFilter([b, new HavingFilter('OR'), condC]);
+  const rightGrouped = new HavingFilter([a, new HavingFilter('AND'), bc]);
+
+  const qLeft = new MariadbLazy('users', Query.SELECT);
+  qLeft.setProperties(['status', 'role']);
+  qLeft.setFilter(Filters.GROUPBY, ['status', 'role']);
+  qLeft.setNestedHaving(leftGrouped);
+
+  const qRight = new MariadbLazy('users', Query.SELECT);
+  qRight.setProperties(['status', 'role']);
+  qRight.setFilter(Filters.GROUPBY, ['status', 'role']);
+  qRight.setNestedHaving(rightGrouped);
+
+  const leftSql = qLeft.query_with_trim_consecutive_spaces();
+  const rightSql = qRight.query_with_trim_consecutive_spaces();
+  assert.is(leftSql, cppRef.nested_having.left_grouped_sql);
+  assert.is(rightSql, cppRef.nested_having.right_grouped_sql);
+  assert.is.not(leftSql, rightSql);
+
+  const leftPq = qLeft.buildParameterized();
+  const rightPq = qRight.buildParameterized();
+  assert.is(leftPq.sql, cppRef.nested_having.left_grouped_pq.sql);
+  assert.is(rightPq.sql, cppRef.nested_having.right_grouped_pq.sql);
+  assert.is.not(leftPq.sql, rightPq.sql);
+  assert.equal(serializeParams(leftPq), normalizeExpectedParams(cppRef.nested_having.left_grouped_pq.params));
+  assert.equal(serializeParams(rightPq), normalizeExpectedParams(cppRef.nested_having.right_grouped_pq.params));
+
+  rightPq.destroy();
+  leftPq.destroy();
+  qRight.destroy();
+  qLeft.destroy();
+  rightGrouped.destroy();
+  bc.destroy();
+  leftGrouped.destroy();
+  ab.destroy();
+  condC.destroy();
+  b.destroy();
+  a.destroy();
+  pgPq.destroy();
+  pg.destroy();
+  maPq.destroy();
+  ma.destroy();
+  deepHf.destroy();
+});
+
+test('C++/JS parity: Canonical C++ Row Variant-key ordering, types, and values', () => {
+  const inputMap = new Map([
+    [1, 'int-one'],
+    ['1', 'str-one'],
+    [true, 'bool-true'],
+    ['true', 'str-true'],
+    [false, false],
+    ['false', null],
+    [9007199254740993n, 9223372036854775807n],
+    [18446744073709551615n, new Uint8Array([0xca, 0xfe])],
+  ]);
+
+  const expectedEntries = cppRef.variant_row.entries.map((entry) => ({
+    key: normalizeExpectedVariant(entry.key),
+    value: normalizeExpectedVariant(entry.value),
+  }));
+
+  const rowHandle = createNativeRow(inputMap);
+  try {
+    const nativeSize = Number(c.row_size(rowHandle));
+    assert.is(nativeSize, cppRef.variant_row.size);
+
+    // Inspect native entries directly in canonical std::map<DbVariant, DbVariant> order
+    const actualNativeEntries = [];
+    for (let i = 0; i < nativeSize; i++) {
+      const outKey = [null];
+      const outVal = [null];
+      checkStatus(c.row_entry_at(rowHandle, i, outKey, outVal));
+      const kVar = DbVariant.fromHandle(outKey[0]);
+      const vVar = DbVariant.fromHandle(outVal[0]);
+      try {
+        actualNativeEntries.push({
+          key: serializeVariant(kVar),
+          value: serializeVariant(vVar),
+        });
+      } finally {
+        kVar.destroy();
+        vVar.destroy();
+      }
+    }
+    assert.equal(actualNativeEntries, expectedEntries);
+
+    // Verify variant-key lookup for every entry in the C++ reference without collisions
+    for (const expected of expectedEntries) {
+      const jsKey = expectedVariantToJS(expected.key);
+      const kVar = new DbVariant(jsKey);
+      const vPtr = c.row_get_variant_key(rowHandle, kVar.handle);
+      assert.ok(vPtr);
+      const vVar = DbVariant.fromHandle(vPtr);
+      try {
+        assert.equal(serializeVariant(vVar), expected.value);
+      } finally {
+        vVar.destroy();
+        kVar.destroy();
+      }
+    }
+
+    // Verify readNativeRow round-trip Map matches C++ reference entries and order
+    const roundTrip = readNativeRow(rowHandle);
+    assert.ok(roundTrip instanceof Map);
+    assert.is(roundTrip.size, cppRef.variant_row.size);
+
+    const roundTripPairs = Array.from(roundTrip.entries());
+    const expectedPairs = expectedEntries.map((e) => [
+      expectedVariantToJS(e.key),
+      expectedVariantToJS(e.value),
+    ]);
+    assert.equal(roundTripPairs, expectedPairs);
+  } finally {
+    c.row_destroy(rowHandle);
+  }
 });
 
 test('C++/JS parity: SqliteLazy UPDATE with WHERE', () => {

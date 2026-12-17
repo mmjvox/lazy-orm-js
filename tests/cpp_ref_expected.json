@@ -2,17 +2,43 @@
   "mariadb_select": {
     "sql": "SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (1,5,7,9)) AND (`active` = true)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > '2') ORDER BY `num1` DESC,`num2` DESC LIMIT 11 OFFSET 23 ;",
     "trimmed": "SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (1,5,7,9)) AND (`active` = true)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > '2') ORDER BY `num1` DESC,`num2` DESC LIMIT 11 OFFSET 23 ;",
-    "pq": {"sql":"SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (?,?,?,?)) AND (`active` = ?)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > ?) ORDER BY `num1` DESC,`num2` DESC LIMIT ? OFFSET ? ;","params":[{"kind":"int","value":1},{"kind":"int","value":5},{"kind":"int","value":7},{"kind":"int","value":9},{"kind":"bool","value":true},{"kind":"int","value":2},{"kind":"int","value":11},{"kind":"int","value":23}]}
+    "pq": {"sql":"SELECT `age`,`hair`,`name` FROM student WHERE ((`grade` in (?,?,?,?)) AND (`active` = ?)) GROUP BY `group1`,`group2` HAVING (`COUNT(*)` > ?) ORDER BY `num1` DESC,`num2` DESC LIMIT ? OFFSET ? ;","params":[{"kind":"int","value":"1"},{"kind":"int","value":"5"},{"kind":"int","value":"7"},{"kind":"int","value":"9"},{"kind":"bool","value":true},{"kind":"int","value":"2"},{"kind":"int","value":"11"},{"kind":"int","value":"23"}]}
   },
   "postgres_insert": {
-    "sql": "INSERT INTO users (\"bio\",\"id\",\"name\",\"payload\") VALUES (NULL,'9007199254740993','Alice','Þ­¾ï') ;",
-    "pq": {"sql":"INSERT INTO users (\"bio\",\"id\",\"name\",\"payload\") VALUES ($1,$2,$3,$4) ;","params":[{"kind":"null","value":null},{"kind":"int","value":9007199254740993},{"kind":"string","value":"Alice"},{"kind":"blob","value":[222,173,190,239]}]}
+    "sql": "INSERT INTO users (\"active\",\"bio\",\"flags\",\"id\",\"name\",\"offset_val\",\"payload\",\"score\") VALUES (true,NULL,'18446744073709551615','9007199254740993','Alice','-9007199254740993','Þ­¾ï','42') ;",
+    "pq": {"sql":"INSERT INTO users (\"active\",\"bio\",\"flags\",\"id\",\"name\",\"offset_val\",\"payload\",\"score\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ;","params":[{"kind":"bool","value":true},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"int","value":"9007199254740993"},{"kind":"string","value":"Alice"},{"kind":"int","value":"-9007199254740993"},{"kind":"blob","value":[222,173,190,239]},{"kind":"int","value":"42"}]}
+  },
+  "nested_having": {
+    "having_str": " HAVING ((COUNT(*) > '2') AND ((SUM(score) >= '9007199254740993') OR (AVG(score) < '5'))) OR NOT ((MIN(age) < '18') AND ((MAX(age) > '65') OR (`status` = 'vip'))) ",
+    "mariadb_sql": "SELECT `name`,`status` FROM student GROUP BY `name`,`status` HAVING (((COUNT(*) > '2') AND ((SUM(score) >= '9007199254740993') OR (AVG(score) < '5'))) OR NOT ((MIN(age) < '18') AND ((MAX(age) > '65') OR (`status` = 'vip')))) ;",
+    "mariadb_trimmed": "SELECT `name`,`status` FROM student GROUP BY `name`,`status` HAVING (((COUNT(*) > '2') AND ((SUM(score) >= '9007199254740993') OR (AVG(score) < '5'))) OR NOT ((MIN(age) < '18') AND ((MAX(age) > '65') OR (`status` = 'vip')))) ;",
+    "mariadb_pq": {"sql":"SELECT `name`,`status` FROM student GROUP BY `name`,`status` HAVING (((COUNT(*) > ?) AND ((SUM(score) >= ?) OR (AVG(score) < ?))) OR NOT ((MIN(age) < ?) AND ((MAX(age) > ?) OR (`status` = ?)))) ;","params":[{"kind":"int","value":"2"},{"kind":"int","value":"9007199254740993"},{"kind":"int","value":"5"},{"kind":"int","value":"18"},{"kind":"int","value":"65"},{"kind":"string","value":"vip"}]},
+    "postgres_sql": "SELECT \"name\",\"status\" FROM student GROUP BY \"name\",\"status\" HAVING (((COUNT(*) > '2') AND ((SUM(score) >= '9007199254740993') OR (AVG(score) < '5'))) OR NOT ((MIN(age) < '18') AND ((MAX(age) > '65') OR (\"status\" = 'vip')))) ;",
+    "postgres_trimmed": "SELECT \"name\",\"status\" FROM student GROUP BY \"name\",\"status\" HAVING (((COUNT(*) > '2') AND ((SUM(score) >= '9007199254740993') OR (AVG(score) < '5'))) OR NOT ((MIN(age) < '18') AND ((MAX(age) > '65') OR (\"status\" = 'vip')))) ;",
+    "postgres_pq": {"sql":"SELECT \"name\",\"status\" FROM student GROUP BY \"name\",\"status\" HAVING (((COUNT(*) > $1) AND ((SUM(score) >= $2) OR (AVG(score) < $3))) OR NOT ((MIN(age) < $4) AND ((MAX(age) > $5) OR (\"status\" = $6)))) ;","params":[{"kind":"int","value":"2"},{"kind":"int","value":"9007199254740993"},{"kind":"int","value":"5"},{"kind":"int","value":"18"},{"kind":"int","value":"65"},{"kind":"string","value":"vip"}]},
+    "left_grouped_sql": "SELECT `role`,`status` FROM users GROUP BY `status`,`role` HAVING (((COUNT(*) > '1') AND (`status` = 'active')) OR (`role` = 'admin')) ;",
+    "left_grouped_pq": {"sql":"SELECT `role`,`status` FROM users GROUP BY `status`,`role` HAVING (((COUNT(*) > ?) AND (`status` = ?)) OR (`role` = ?)) ;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"active"},{"kind":"string","value":"admin"}]},
+    "right_grouped_sql": "SELECT `role`,`status` FROM users GROUP BY `status`,`role` HAVING ((COUNT(*) > '1') AND ((`status` = 'active') OR (`role` = 'admin'))) ;",
+    "right_grouped_pq": {"sql":"SELECT `role`,`status` FROM users GROUP BY `status`,`role` HAVING ((COUNT(*) > ?) AND ((`status` = ?) OR (`role` = ?))) ;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"active"},{"kind":"string","value":"admin"}]}
+  },
+  "variant_row": {
+    "size": 8,
+    "entries": [
+      {"key":{"kind":"string","value":"1"},"value":{"kind":"string","value":"str-one"}},
+      {"key":{"kind":"string","value":"false"},"value":{"kind":"null","value":null}},
+      {"key":{"kind":"string","value":"true"},"value":{"kind":"string","value":"str-true"}},
+      {"key":{"kind":"uint","value":"18446744073709551615"},"value":{"kind":"blob","value":[202,254]}},
+      {"key":{"kind":"int","value":"1"},"value":{"kind":"string","value":"int-one"}},
+      {"key":{"kind":"int","value":"9007199254740993"},"value":{"kind":"int","value":"9223372036854775807"}},
+      {"key":{"kind":"bool","value":false},"value":{"kind":"bool","value":false}},
+      {"key":{"kind":"bool","value":true},"value":{"kind":"string","value":"bool-true"}}
+    ]
   },
   "sqlite_update": {
     "sql": "UPDATE items SET `count`='42',`title`='Updated' WHERE (`id` = '7') ;",
-    "pq": {"sql":"UPDATE items SET `count`=?,`title`=? WHERE (`id` = ?) ;","params":[{"kind":"int","value":42},{"kind":"string","value":"Updated"},{"kind":"int","value":7}]}
+    "pq": {"sql":"UPDATE items SET `count`=?,`title`=? WHERE (`id` = ?) ;","params":[{"kind":"int","value":"42"},{"kind":"string","value":"Updated"},{"kind":"int","value":"7"}]}
   },
-  "mariadb_bulk_insert": {"sql":"INSERT INTO users (`id`,`name`) VALUES (?,?),(?,?) ;","params":[{"kind":"int","value":1},{"kind":"string","value":"A"},{"kind":"int","value":2},{"kind":"string","value":"B"}]},
+  "mariadb_bulk_insert": {"sql":"INSERT INTO users (`id`,`name`) VALUES (?,?),(?,?) ;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"A"},{"kind":"int","value":"2"},{"kind":"string","value":"B"}]},
   "mariadb_bulk_update_sql": "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`; \nCREATE TEMPORARY TABLE `lazyormtemp_users` LIKE `users`; \nINSERT INTO `lazyormtemp_users` (`id`,`name`) VALUES ('1','A2'),('2','B2') ; \nUPDATE `users` t JOIN `lazyormtemp_users` u ON t.`id` = u.`id` SET t.`name` = u.`name` ; \nDROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`;",
   "mariadb_join": {
     "sql": "SELECT \n`users`.`id`, \n`users`.`name`, \n`orders`.`total` \nFROM `users` \nLEFT JOIN `orders` ON `users`.`id` = `orders`.`user_id` \n;",
