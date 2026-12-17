@@ -64,6 +64,7 @@
     "best_match": {"kind":"double","value":12345},
     "str_to_num": {"kind":"double","value":3.5},
     "u64_small": {"typeName":"uint","val":{"kind":"uint","value":"42"}},
+    "filters_to_string_map": [{"key":"GROUPBY","value":5},{"key":"LIMIT","value":4},{"key":"None","value":-10},{"key":"ORDERBY","value":1},{"key":"ORDERBY_ASC","value":3},{"key":"ORDERBY_DESC","value":2}],
     "brace_where_maria": " WHERE ((`age` >= '18') OR (`role` = 'admin')) AND NOT (`deleted` = true) ",
     "brace_where_pg": " WHERE ((\"age\" >= '18') OR (\"role\" = 'admin')) AND NOT (\"deleted\" = true) ",
     "assigned_where": " WHERE (`a` = '1') AND (`b` = '2') ",

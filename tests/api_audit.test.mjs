@@ -139,7 +139,6 @@ test('DbVariant & DbList: embedded NUL strings, C++ method names, numeric factor
   assert.is(col.setBackTick(), cppRef.backtick);
   assert.is(col.setDoubleQuote(), cppRef.double_quote);
   assert.is(col.setQuote(), cppRef.quote);
-  assert.equal(col.getFiltersToStringMap(), { ...Filters });
   col.destroy();
 
   const cleanFn = new DbVariant('[func]COUNT(*)');
@@ -177,6 +176,49 @@ test('DbVariant & DbList: embedded NUL strings, C++ method names, numeric factor
   assert.equal(list.toArray(), [1, 2, 3, 4]);
   clonedList.destroy();
   list.destroy();
+});
+
+test('C++/JS parity: DbVariant.getFiltersToStringMap() matches std::map<std::string, Filters>', () => {
+  // Verify Filters enum constants remain unchanged and frozen
+  assert.is(Object.isFrozen(Filters), true);
+  assert.equal(Object.entries(Filters), [
+    ['None', -10],
+    ['ORDERBY', 1],
+    ['ORDERBY_DESC', 2],
+    ['ORDERBY_ASC', 3],
+    ['LIMIT', 4],
+    ['GROUPBY', 5],
+  ]);
+
+  const v = new DbVariant();
+  const filtersMap = v.getFiltersToStringMap();
+
+  // Verify Map return type and size
+  assert.ok(filtersMap instanceof Map);
+  assert.is(filtersMap.size, cppRef.filters_to_string_map.length);
+
+  // Compare every key, value, type, and iteration order against C++ std::map<std::string, Filters>
+  const expectedEntries = cppRef.filters_to_string_map.map((e) => [e.key, e.value]);
+  const actualEntries = Array.from(filtersMap.entries());
+  assert.equal(actualEntries, expectedEntries);
+
+  for (const [k, val] of filtersMap) {
+    assert.is(typeof k, 'string');
+    assert.is(typeof val, 'number');
+    assert.is(filtersMap.get(k), Filters[k]);
+    // Verify mapping is not reversed (enum integer or stringified integer is never a key)
+    assert.is(filtersMap.has(val), false);
+    assert.is(filtersMap.has(String(val)), false);
+  }
+
+  // Verify value semantics (fresh Map returned per call) and destroyed-handle protection
+  filtersMap.set('EXTRA', 999);
+  const secondMap = v.getFiltersToStringMap();
+  assert.is(secondMap.has('EXTRA'), false);
+  assert.is(secondMap.size, cppRef.filters_to_string_map.length);
+
+  v.destroy();
+  assert.throws(() => v.getFiltersToStringMap(), /destroyed/);
 });
 
 test('WhereFilter, WhereFilterPostgre, and HavingFilter: array-literal nesting, assign, inspection, null guard', () => {

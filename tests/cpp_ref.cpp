@@ -315,6 +315,8 @@ int main() {
         strNum.alterStringToNumber();
         LazyOrm::DbVariant u64Small(static_cast<unsigned long long>(42ULL));
 
+        const auto filtersMap = backtickId.getFiltersToStringMap();
+
         std::cout << "    \"version\": " << jsonEscape(LazyOrm::AbstractLazy::version) << ",\n"
                   << "    \"nul_str\": {\"len\":" << nulStr.length() << ",\"str\":" << jsonEscape(nulStr.toString()) << "},\n"
                   << "    \"backtick\": " << jsonEscape(backtickId.setBackTick()) << ",\n"
@@ -323,7 +325,16 @@ int main() {
                   << "    \"clean_fn\": " << jsonEscape(cleanFn.toCleanString()) << ",\n"
                   << "    \"best_match\": " << variantToJson(bestMatch) << ",\n"
                   << "    \"str_to_num\": " << variantToJson(strNum) << ",\n"
-                  << "    \"u64_small\": {\"typeName\":" << jsonEscape(u64Small.typeName()) << ",\"val\":" << variantToJson(u64Small) << "},\n";
+                  << "    \"u64_small\": {\"typeName\":" << jsonEscape(u64Small.typeName()) << ",\"val\":" << variantToJson(u64Small) << "},\n"
+                  << "    \"filters_to_string_map\": [";
+        size_t fmIdx = 0;
+        for (const auto &entry : filtersMap) {
+            if (fmIdx > 0) std::cout << ",";
+            std::cout << "{\"key\":" << jsonEscape(entry.first)
+                      << ",\"value\":" << static_cast<int>(entry.second) << "}";
+            ++fmIdx;
+        }
+        std::cout << "],\n";
 
         // 10b. Brace-nested WhereFilter, WhereFilterPostgre, and operator= append
         LazyOrm::WhereFilter braceWf = {
