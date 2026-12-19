@@ -1,11 +1,15 @@
 import { test } from 'uvu';
 import * as assert from 'uvu/assert';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import {
   DBMS_TYPE,
   Query,
   VariantKind,
   DbVariant,
   DbList,
+  TypedRowKey,
   MariadbLazy,
   PostgreLazy,
   SqliteLazy,
@@ -18,7 +22,52 @@ import {
   TransactionMariadb,
 } from '../index.mjs';
 import { createNativeRow, readNativeRow, createNativeBatch, readNativeBatch } from '../lib/DbVariant.mjs';
-import { c } from '../lib/native.mjs';
+import { c, checkStatus } from '../lib/native.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const cppRef = JSON.parse(fs.readFileSync(path.join(__dirname, 'cpp_ref_expected.json'), 'utf8'));
+
+function normalizeCppVariant(entry) {
+  if (entry.kind === 'int' || entry.kind === 'uint') {
+    const bi = BigInt(entry.value);
+    const val =
+      bi >= BigInt(Number.MIN_SAFE_INTEGER) && bi <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(bi)
+        : bi;
+    return { kind: entry.kind, value: val };
+  }
+  return entry;
+}
+
+function serializeJsVariant(v) {
+  switch (v.kind()) {
+    case VariantKind.NULL:
+      return { kind: 'null', value: null };
+    case VariantKind.BOOL:
+      return { kind: 'bool', value: v.toBool() };
+    case VariantKind.INT:
+      return { kind: 'int', value: v.toJS() };
+    case VariantKind.UINT:
+      return { kind: 'uint', value: v.toJS() };
+    case VariantKind.DOUBLE:
+      return { kind: 'double', value: v.toDouble() };
+    case VariantKind.BLOB:
+      return { kind: 'blob', value: Array.from(v.toBlob()) };
+    default:
+      return { kind: 'string', value: v.toString() };
+  }
+}
+
+const KIND_NAME_TO_ENUM = {
+  null: VariantKind.NULL,
+  string: VariantKind.STRING,
+  uint: VariantKind.UINT,
+  int: VariantKind.INT,
+  double: VariantKind.DOUBLE,
+  bool: VariantKind.BOOL,
+  blob: VariantKind.BLOB,
+  list: VariantKind.LIST,
+};
 
 test('Numeric boundaries, 64-bit precision, and rejection of invalid/out-of-range inputs', () => {
   const cases = [
@@ -368,6 +417,273 @@ test('SQL parameter type, ordering, and dialect parity across PostgreSQL, MariaD
     assert.throws(() => scan.numberedContractSatisfied(-1), RangeError);
   } finally {
     scan.destroy();
+  }
+});
+
+test('Plain-object validation in createNativeRow and zero native handle leaks on rejection', () => {
+  class CustomRow {
+    constructor() {
+      this.a = 1;
+    }
+  }
+  const customProtoObj = Object.create({ inherited: 'nope' });
+  customProtoObj.own = 1;
+
+  const nullProtoObj = Object.create(null);
+  nullProtoObj.alpha = 10;
+  nullProtoObj.__proto__ = 'safe-null-proto';
+
+  const vObj = new DbVariant(1);
+  const origCreate = c.row_create;
+  const origDestroy = c.row_destroy;
+  let created = 0;
+  let destroyed = 0;
+  c.row_create = (...args) => {
+    created++;
+    return origCreate(...args);
+  };
+  c.row_destroy = (...args) => {
+    destroyed++;
+    return origDestroy(...args);
+  };
+
+  try {
+    // Rejected inputs must throw TypeError before allocating any native row handle
+    for (const invalid of [
+      new CustomRow(),
+      customProtoObj,
+      [1, 2],
+      new Uint8Array([1, 2]),
+      new Set([1]),
+      new Date(),
+      /abc/,
+      vObj,
+      null,
+      undefined,
+      42,
+      'str',
+    ]) {
+      assert.throws(() => createNativeRow(invalid), TypeError);
+    }
+    assert.is(created, 0);
+    assert.is(destroyed, 0);
+
+    // Null-prototype object with own __proto__ key is accepted and round-trips safely
+    const hNull = createNativeRow(nullProtoObj);
+    try {
+      const back = readNativeRow(hNull);
+      assert.is(Object.getPrototypeOf(back), Object.prototype);
+      assert.is(back.alpha, 10);
+      assert.ok(Object.prototype.hasOwnProperty.call(back, '__proto__'));
+      assert.is(back['__proto__'], 'safe-null-proto');
+    } finally {
+      c.row_destroy(hNull);
+    }
+    assert.is(created, destroyed);
+
+    // Mid-conversion failure cleans up native row handle
+    assert.throws(() => createNativeRow({ ok: 1, bad: new CustomRow() }), TypeError);
+    assert.is(created, destroyed);
+  } finally {
+    c.row_create = origCreate;
+    c.row_destroy = origDestroy;
+    vObj.destroy();
+  }
+});
+
+test('Typed Row key collision preservation across Row and Batch round trips (C++ parity)', () => {
+  const ref = cppRef.phase4.colliding_row;
+  assert.is(ref.size, 7);
+
+  // Build native row containing keys that all convert to overlapping JS primitives:
+  // UINT(1), INT(1), DOUBLE(1.0) -> 1; INT(0), DOUBLE(-0.0) -> 0/-0
+  const rowH = c.row_create();
+  const keys = [
+    [DbVariant.fromUInt32(1), 'uint_one'],
+    [DbVariant.fromInt32(1), 'int_one'],
+    [DbVariant.fromDouble(1.0), 'double_one'],
+    [DbVariant.fromString('1'), 'str_one'],
+    [new DbVariant(true), 'bool_true'],
+    [DbVariant.fromInt32(0), 'int_zero'],
+    [DbVariant.fromDouble(-0.0), 'neg_zero'],
+  ];
+  try {
+    for (const [kVar, val] of keys) {
+      const vVar = new DbVariant(val);
+      try {
+        checkStatus(c.row_set_variant_key(rowH, kVar.handle, vVar.handle));
+      } finally {
+        vVar.destroy();
+        kVar.destroy();
+      }
+    }
+
+    // readNativeRow must preserve all 7 entries as TypedRowKey without silent overwrite
+    const map1 = readNativeRow(rowH);
+    assert.ok(map1 instanceof Map);
+    assert.is(map1.size, ref.size);
+
+    const actualEntries = Array.from(map1.entries()).map(([k, v]) => {
+      assert.ok(k instanceof TypedRowKey);
+      return { kind: k.kind, keyValue: k.value, value: v };
+    });
+    const expectedEntries = ref.entries.map((e) => {
+      const nk = normalizeCppVariant(e.key);
+      return { kind: KIND_NAME_TO_ENUM[nk.kind], keyValue: nk.value, value: e.value.value };
+    });
+    assert.equal(actualEntries, expectedEntries);
+
+    // Lossless round trip: JS Map<TypedRowKey, value> -> native Row -> JS Map
+    const rowH2 = createNativeRow(map1);
+    try {
+      assert.is(Number(c.row_size(rowH2)), ref.size);
+      const map2 = readNativeRow(rowH2);
+      assert.is(map2.size, ref.size);
+      assert.equal(
+        Array.from(map2.entries()).map(([k, v]) => ({ kind: k.kind, keyValue: k.value, value: v })),
+        expectedEntries
+      );
+    } finally {
+      c.row_destroy(rowH2);
+    }
+  } finally {
+    c.row_destroy(rowH);
+  }
+
+  // Batch round trip with colliding typed keys in Row 0 and 64-bit/blob/empty/null in Row 1
+  const batchInput = [
+    new Map([
+      [new TypedRowKey(VariantKind.UINT, 1), 'u1'],
+      [new TypedRowKey(VariantKind.INT, 1), 'i1'],
+      [new TypedRowKey(VariantKind.DOUBLE, 1.0), 'd1'],
+    ]),
+    {
+      id: 9223372036854775807n,
+      bin: new Uint8Array([0, 255, 42]),
+      empty: '',
+      null_val: null,
+    },
+  ];
+  const batchH = createNativeBatch(batchInput);
+  try {
+    const readBack = readNativeBatch(batchH);
+    assert.is(readBack.length, cppRef.phase4.batch.length);
+    assert.ok(readBack[0] instanceof Map);
+    assert.is(readBack[0].size, 3);
+
+    // Compare Row 0 against C++ reference
+    const row0Expected = cppRef.phase4.batch[0].map((e) => {
+      const nk = normalizeCppVariant(e.key);
+      return { kind: KIND_NAME_TO_ENUM[nk.kind], keyValue: nk.value, value: e.value.value };
+    });
+    assert.equal(
+      Array.from(readBack[0].entries()).map(([k, v]) => ({ kind: k.kind, keyValue: k.value, value: v })),
+      row0Expected
+    );
+
+    // Compare Row 1 against C++ reference
+    assert.is(readBack[1].id, 9223372036854775807n);
+    assert.equal(Array.from(readBack[1].bin), [0, 255, 42]);
+    assert.is(readBack[1].empty, '');
+    assert.is(readBack[1].null_val, null);
+
+    // Second round trip through Query.setBatchProperties / batchProperties
+    const q = new MariadbLazy('batch_tbl', Query.BULK_INSERT);
+    try {
+      q.setBatchProperties(readBack);
+      const fromQuery = q.batchProperties();
+      assert.is(fromQuery.length, 2);
+      assert.is(fromQuery[0].size, 3);
+      assert.equal(
+        Array.from(fromQuery[0].entries()).map(([k, v]) => ({ kind: k.kind, keyValue: k.value, value: v })),
+        row0Expected
+      );
+      assert.is(fromQuery[1].id, 9223372036854775807n);
+      assert.equal(Array.from(fromQuery[1].bin), [0, 255, 42]);
+    } finally {
+      q.destroy();
+    }
+  } finally {
+    c.batch_destroy(batchH);
+  }
+});
+
+test('C++/JS reference parity: Phase 4 numeric boundaries, blobs, and SQL parameters', () => {
+  // 1. Numeric boundaries against cppRef.phase4.numeric
+  const numFactories = {
+    i32_min: () => DbVariant.fromInt32(-2147483648),
+    i32_max: () => DbVariant.fromInt32(2147483647),
+    u32_max: () => DbVariant.fromUInt32(4294967295),
+    i64_min: () => DbVariant.fromInt64(-(2n ** 63n)),
+    i64_max: () => DbVariant.fromInt64(2n ** 63n - 1n),
+    u64_max: () => DbVariant.fromUInt64(2n ** 64n - 1n),
+    dbl_3_5: () => DbVariant.fromDouble(3.5),
+  };
+  for (const [name, make] of Object.entries(numFactories)) {
+    const expected = cppRef.phase4.numeric[name];
+    const v = make();
+    try {
+      assert.equal(serializeJsVariant(v), normalizeCppVariant(expected.variant));
+      assert.is(v.typeName(), expected.typeName);
+      assert.is(v.toString(), expected.toString);
+      assert.is(v.toBool(), expected.toBool);
+    } finally {
+      v.destroy();
+    }
+  }
+
+  // 2. Blobs (sliced view & empty) against cppRef.phase4.blobs
+  const backing = new Uint8Array([0x0a, 0x00, 0x14, 0xff, 0x1e, 0x28]);
+  const vSlice = DbVariant.fromBlob(backing.subarray(1, 5));
+  const vEmpty = DbVariant.fromBlob(new Uint8Array(0));
+  try {
+    for (const [v, exp] of [
+      [vSlice, cppRef.phase4.blobs.slice],
+      [vEmpty, cppRef.phase4.blobs.empty],
+    ]) {
+      assert.equal(serializeJsVariant(v), exp.variant);
+      assert.is(v.typeName(), exp.typeName);
+      assert.is(v.length(), exp.length);
+      assert.is(v.isEmpty(), exp.empty);
+      assert.is(v.toBool(), exp.toBool);
+    }
+  } finally {
+    vSlice.destroy();
+    vEmpty.destroy();
+  }
+
+  // 3. SQL parameter values, types, and ordering across PostgreSQL, MariaDB, SQLite
+  for (const [key, Cls] of [
+    ['postgres', PostgreLazy],
+    ['mariadb', MariadbLazy],
+    ['sqlite', SqliteLazy],
+  ]) {
+    const expected = cppRef.phase4.sql_params[key];
+    const q = new Cls('audit_items', Query.INSERT);
+    q.setProperty('id', DbVariant.fromInt64(9223372036854775807n));
+    q.setProperty('uid', DbVariant.fromUInt64(18446744073709551615n));
+    q.setProperty('blob', new Uint8Array([0x00, 0xff, 0x2a]));
+    q.setProperty('empty_str', '');
+    q.setProperty('null_val', null);
+    q.setProperty('utf8', 'سلام 🚀');
+    q.setProperty('nul_str', 'a\0b');
+    const pq = q.buildParameterized();
+    try {
+      assert.is(pq.sql, expected.sql);
+      const params = pq.params;
+      try {
+        assert.is(params.length, expected.params.length);
+        assert.equal(
+          params.map((p) => serializeJsVariant(p)),
+          expected.params.map(normalizeCppVariant)
+        );
+      } finally {
+        for (const p of params) p.destroy();
+      }
+    } finally {
+      pq.destroy();
+      q.destroy();
+    }
   }
 });
 

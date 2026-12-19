@@ -17,7 +17,7 @@ import {
   Primary,
   Joins,
 } from './lib/native.mjs';
-import { DbVariant, DbList } from './lib/DbVariant.mjs';
+import { DbVariant, DbList, TypedRowKey } from './lib/DbVariant.mjs';
 import { WhereFilter, WhereFilterPostgre, HavingFilter } from './lib/WhereFilter.mjs';
 import {
   FilteringAbstractLazy,
@@ -76,6 +76,7 @@ export {
   // Variant & Data Model
   DbVariant,
   DbList,
+  TypedRowKey,
 
   // Filters
   WhereFilter,

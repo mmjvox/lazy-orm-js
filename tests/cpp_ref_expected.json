@@ -97,5 +97,30 @@
     "res_r0_fallback": {"kind":"string","value":"fb"},
     "res_oob_attached_idx1": {"kind":"string","value":"SchemaAttached"},
     "res_resized_str": "[{\"name\":\"Alice\",\"id\":10},{\"name\":\"Filled\",\"id\":20},{\"name\":\"Filled\",\"id\":20}]"
+  },
+  "phase4": {
+    "numeric": {
+      "i32_min": {"variant": {"kind":"int","value":"-2147483648"}, "typeName": "int", "toString": "-2147483648", "toBool": false},
+      "i32_max": {"variant": {"kind":"int","value":"2147483647"}, "typeName": "int", "toString": "2147483647", "toBool": true},
+      "u32_max": {"variant": {"kind":"uint","value":"4294967295"}, "typeName": "uint", "toString": "4294967295", "toBool": true},
+      "i64_min": {"variant": {"kind":"int","value":"-9223372036854775808"}, "typeName": "int", "toString": "-9223372036854775808", "toBool": false},
+      "i64_max": {"variant": {"kind":"int","value":"9223372036854775807"}, "typeName": "int", "toString": "9223372036854775807", "toBool": true},
+      "u64_max": {"variant": {"kind":"uint","value":"18446744073709551615"}, "typeName": "uint", "toString": "18446744073709551615", "toBool": true},
+      "dbl_3_5": {"variant": {"kind":"double","value":3.5}, "typeName": "float", "toString": "3.5", "toBool": true}
+    },
+    "blobs": {
+      "slice": {"variant": {"kind":"blob","value":[0,20,255,30]}, "typeName": "blob", "length": 4, "empty": false, "toBool": true},
+      "empty": {"variant": {"kind":"blob","value":[]}, "typeName": "blob", "length": 0, "empty": true, "toBool": false}
+    },
+    "colliding_row": {
+      "size": 7,
+      "entries": [{"key": {"kind":"string","value":"1"}, "value": {"kind":"string","value":"str_one"}},{"key": {"kind":"uint","value":"1"}, "value": {"kind":"string","value":"uint_one"}},{"key": {"kind":"int","value":"0"}, "value": {"kind":"string","value":"int_zero"}},{"key": {"kind":"int","value":"1"}, "value": {"kind":"string","value":"int_one"}},{"key": {"kind":"double","value":-0}, "value": {"kind":"string","value":"neg_zero"}},{"key": {"kind":"double","value":1}, "value": {"kind":"string","value":"double_one"}},{"key": {"kind":"bool","value":true}, "value": {"kind":"string","value":"bool_true"}}]
+    },
+    "batch": [[{"key": {"kind":"uint","value":"1"}, "value": {"kind":"string","value":"u1"}},{"key": {"kind":"int","value":"1"}, "value": {"kind":"string","value":"i1"}},{"key": {"kind":"double","value":1}, "value": {"kind":"string","value":"d1"}}],[{"key": {"kind":"string","value":"bin"}, "value": {"kind":"blob","value":[0,255,42]}},{"key": {"kind":"string","value":"empty"}, "value": {"kind":"string","value":""}},{"key": {"kind":"string","value":"id"}, "value": {"kind":"int","value":"9223372036854775807"}},{"key": {"kind":"string","value":"null_val"}, "value": {"kind":"null","value":null}}]],
+    "sql_params": {
+      "postgres": {"sql":"INSERT INTO audit_items (\"blob\",\"empty_str\",\"id\",\"nul_str\",\"null_val\",\"uid\",\"utf8\") VALUES ($1,$2,$3,$4,$5,$6,$7) ;","params":[{"kind":"blob","value":[0,255,42]},{"kind":"string","value":""},{"kind":"int","value":"9223372036854775807"},{"kind":"string","value":"a\u0000b"},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"string","value":"سلام 🚀"}]},
+      "mariadb": {"sql":"INSERT INTO audit_items (`blob`,`empty_str`,`id`,`nul_str`,`null_val`,`uid`,`utf8`) VALUES (?,?,?,?,?,?,?) ;","params":[{"kind":"blob","value":[0,255,42]},{"kind":"string","value":""},{"kind":"int","value":"9223372036854775807"},{"kind":"string","value":"a\u0000b"},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"string","value":"سلام 🚀"}]},
+      "sqlite": {"sql":"INSERT INTO audit_items (`blob`,`empty_str`,`id`,`nul_str`,`null_val`,`uid`,`utf8`) VALUES (?,?,?,?,?,?,?) ;","params":[{"kind":"blob","value":[0,255,42]},{"kind":"string","value":""},{"kind":"int","value":"9223372036854775807"},{"kind":"string","value":"a\u0000b"},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"string","value":"سلام 🚀"}]}
+    }
   }
 }

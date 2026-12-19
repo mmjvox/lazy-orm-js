@@ -502,6 +502,146 @@ int main() {
                   << "    \"res_oob_attached_idx1\": " << variantToJson(oob.at(1ULL)) << ",\n"
                   << "    \"res_resized_str\": " << jsonEscape(res.toString()) << "\n";
 
+        std::cout << "  },\n";
+    }
+
+    // 11. Phase 4: Type Conversion, Data Integrity & FFI Parity Reference Fixtures
+    {
+        std::cout << "  \"phase4\": {\n";
+
+        // 11a. Numeric boundaries and signed/unsigned distinctions
+        std::vector<std::pair<std::string, LazyOrm::DbVariant>> numCases = {
+            {"i32_min", LazyOrm::DbVariant(static_cast<int>(-2147483648LL))},
+            {"i32_max", LazyOrm::DbVariant(static_cast<int>(2147483647))},
+            {"u32_max", LazyOrm::DbVariant(static_cast<unsigned int>(4294967295ULL))},
+            {"i64_min", LazyOrm::DbVariant(static_cast<long long>(-9223372036854775807LL - 1LL))},
+            {"i64_max", LazyOrm::DbVariant(static_cast<long long>(9223372036854775807LL))},
+            {"u64_max", LazyOrm::DbVariant(static_cast<unsigned long long>(18446744073709551615ULL))},
+            {"dbl_3_5", LazyOrm::DbVariant(3.5)}
+        };
+        std::cout << "    \"numeric\": {\n";
+        for (size_t i = 0; i < numCases.size(); ++i) {
+            const auto &[name, v] = numCases[i];
+            std::cout << "      " << jsonEscape(name) << ": {"
+                      << "\"variant\": " << variantToJson(v)
+                      << ", \"typeName\": " << jsonEscape(v.typeName())
+                      << ", \"toString\": " << jsonEscape(v.toString())
+                      << ", \"toBool\": " << (v.toBool() ? "true" : "false")
+                      << "}" << (i + 1 < numCases.size() ? "," : "") << "\n";
+        }
+        std::cout << "    },\n";
+
+        // 11b. Blob contents and sliced-view byte ranges
+        LazyOrm::BlobType sliceBlob = {
+            LazyOrm::ByteType{0x00}, LazyOrm::ByteType{0x14},
+            LazyOrm::ByteType{0xFF}, LazyOrm::ByteType{0x1E}
+        };
+        LazyOrm::BlobType emptyBlob = {};
+        LazyOrm::DbVariant vSliceBlob(sliceBlob);
+        LazyOrm::DbVariant vEmptyBlob(emptyBlob);
+        std::cout << "    \"blobs\": {\n"
+                  << "      \"slice\": {\"variant\": " << variantToJson(vSliceBlob)
+                  << ", \"typeName\": " << jsonEscape(vSliceBlob.typeName())
+                  << ", \"length\": " << vSliceBlob.length()
+                  << ", \"empty\": " << (vSliceBlob.empty() ? "true" : "false")
+                  << ", \"toBool\": " << (vSliceBlob.toBool() ? "true" : "false") << "},\n"
+                  << "      \"empty\": {\"variant\": " << variantToJson(vEmptyBlob)
+                  << ", \"typeName\": " << jsonEscape(vEmptyBlob.typeName())
+                  << ", \"length\": " << vEmptyBlob.length()
+                  << ", \"empty\": " << (vEmptyBlob.empty() ? "true" : "false")
+                  << ", \"toBool\": " << (vEmptyBlob.toBool() ? "true" : "false") << "}\n"
+                  << "    },\n";
+
+        // 11c. Row key type distinctions and canonical std::map<DbVariant, DbVariant> ordering
+        std::map<LazyOrm::DbVariant, LazyOrm::DbVariant> collidingRow;
+        collidingRow[LazyOrm::DbVariant(static_cast<unsigned int>(1))] = LazyOrm::DbVariant("uint_one");
+        collidingRow[LazyOrm::DbVariant(static_cast<int>(1))] = LazyOrm::DbVariant("int_one");
+        collidingRow[LazyOrm::DbVariant(1.0)] = LazyOrm::DbVariant("double_one");
+        collidingRow[LazyOrm::DbVariant(std::string("1"))] = LazyOrm::DbVariant("str_one");
+        collidingRow[LazyOrm::DbVariant(true)] = LazyOrm::DbVariant("bool_true");
+        collidingRow[LazyOrm::DbVariant(static_cast<int>(0))] = LazyOrm::DbVariant("int_zero");
+        collidingRow[LazyOrm::DbVariant(-0.0)] = LazyOrm::DbVariant("neg_zero");
+
+        std::cout << "    \"colliding_row\": {\n"
+                  << "      \"size\": " << collidingRow.size() << ",\n"
+                  << "      \"entries\": [";
+        bool firstC = true;
+        for (const auto &entry : collidingRow) {
+            if (!firstC) std::cout << ",";
+            firstC = false;
+            std::cout << "{\"key\": " << variantToJson(entry.first)
+                      << ", \"value\": " << variantToJson(entry.second) << "}";
+        }
+        std::cout << "]\n    },\n";
+
+        // 11d. Batch round trips (including typed keys & binary/64-bit values)
+        std::list<std::map<LazyOrm::DbVariant, LazyOrm::DbVariant>> batchRows;
+        {
+            std::map<LazyOrm::DbVariant, LazyOrm::DbVariant> r0;
+            r0[LazyOrm::DbVariant(static_cast<unsigned int>(1))] = LazyOrm::DbVariant("u1");
+            r0[LazyOrm::DbVariant(static_cast<int>(1))] = LazyOrm::DbVariant("i1");
+            r0[LazyOrm::DbVariant(1.0)] = LazyOrm::DbVariant("d1");
+            batchRows.push_back(std::move(r0));
+
+            std::map<LazyOrm::DbVariant, LazyOrm::DbVariant> r1;
+            r1[LazyOrm::DbVariant("id")] = LazyOrm::DbVariant(static_cast<long long>(9223372036854775807LL));
+            r1[LazyOrm::DbVariant("bin")] = LazyOrm::DbVariant(LazyOrm::BlobType{
+                LazyOrm::ByteType{0x00}, LazyOrm::ByteType{0xFF}, LazyOrm::ByteType{0x2A}
+            });
+            r1[LazyOrm::DbVariant("empty")] = LazyOrm::DbVariant(std::string(""));
+            r1[LazyOrm::DbVariant("null_val")] = LazyOrm::DbVariant(std::monostate{});
+            batchRows.push_back(std::move(r1));
+        }
+        std::cout << "    \"batch\": [";
+        bool firstR = true;
+        for (const auto &row : batchRows) {
+            if (!firstR) std::cout << ",";
+            firstR = false;
+            std::cout << "[";
+            bool firstE = true;
+            for (const auto &entry : row) {
+                if (!firstE) std::cout << ",";
+                firstE = false;
+                std::cout << "{\"key\": " << variantToJson(entry.first)
+                          << ", \"value\": " << variantToJson(entry.second) << "}";
+            }
+            std::cout << "]";
+        }
+        std::cout << "],\n";
+
+        // 11e. SQL parameter values, types, and ordering across PostgreSQL, MariaDB, SQLite
+        auto populateInsert = [](LazyOrm::AbstractLazy &q) {
+            q.setTableName("audit_items");
+            q.setQueryType(LazyOrm::INSERT);
+            q.setProperty("id", LazyOrm::DbVariant(static_cast<long long>(9223372036854775807LL)));
+            q.setProperty("uid", LazyOrm::DbVariant(static_cast<unsigned long long>(18446744073709551615ULL)));
+            q.setProperty("blob", LazyOrm::DbVariant(LazyOrm::BlobType{
+                LazyOrm::ByteType{0x00}, LazyOrm::ByteType{0xFF}, LazyOrm::ByteType{0x2A}
+            }));
+            q.setProperty("empty_str", LazyOrm::DbVariant(std::string("")));
+            q.setProperty("null_val", LazyOrm::DbVariant(std::monostate{}));
+            q.setProperty("utf8", LazyOrm::DbVariant(std::string("سلام 🚀")));
+            q.setProperty("nul_str", LazyOrm::DbVariant(std::string("a\0b", 3)));
+        };
+
+        LazyOrm::PostgreLazy pgIns;
+        populateInsert(pgIns);
+        auto pgPq = pgIns.buildParameterized();
+
+        LazyOrm::MariadbLazy maIns;
+        populateInsert(maIns);
+        auto maPq = maIns.buildParameterized();
+
+        LazyOrm::SqliteLazy sqIns;
+        populateInsert(sqIns);
+        auto sqPq = sqIns.buildParameterized();
+
+        std::cout << "    \"sql_params\": {\n"
+                  << "      \"postgres\": " << pqToJson(pgPq) << ",\n"
+                  << "      \"mariadb\": " << pqToJson(maPq) << ",\n"
+                  << "      \"sqlite\": " << pqToJson(sqPq) << "\n"
+                  << "    }\n";
+
         std::cout << "  }\n";
     }
 
