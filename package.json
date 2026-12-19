@@ -1,6 +1,7 @@
 {
   "name": "lazy-orm-js",
   "version": "0.0.4",
+  "license": "MIT",
   "type": "module",
   "main": "index.mjs",
   "engines": { "node": ">=20.18.0" },
