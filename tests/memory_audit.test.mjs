@@ -36,7 +36,13 @@ import {
   ResultRow,
 } from '../index.mjs';
 import { c, NativeHandle } from '../lib/native.mjs';
-import { withTempVariants, createNativeRow, createNativeBatch } from '../lib/DbVariant.mjs';
+import {
+  withTempVariants,
+  createNativeRow,
+  readNativeRow,
+  createNativeBatch,
+  readNativeBatch,
+} from '../lib/DbVariant.mjs';
 
 const HANDLE_CREATORS = [
   ['variant', ['variant_create', 'variant_create_null', 'variant_create_bool', 'variant_create_i32', 'variant_create_u32', 'variant_create_i64', 'variant_create_u64', 'variant_create_float', 'variant_create_double', 'variant_create_string', 'variant_create_string_n', 'variant_create_blob', 'variant_create_list', 'variant_clone', 'variant_list_at', 'list_at', 'list_to_variant', 'row_get', 'row_get_variant_key', 'where_token_at', 'filter_limit_at', 'filter_order_at', 'filter_group_at', 'query_subscript_get_property', 'parameterized_query_param_at', 'raw_resolved_value_at', 'result_row_value_by_name', 'result_row_value_by_index']],
@@ -929,6 +935,248 @@ test('FinalizationRegistry: GC finalization, Proxy unregister safety under GC, a
     assert.is(gcDestroyed, 1, 'Expected unreferenced handle to be finalized by GC');
     assert.is(proxyDoubleDestroy, 1, 'Expected Proxy.destroy() to prevent finalizer double-free');
   }
+});
+
+test('Scalar error propagation: Transaction.count() and all guarded scalar/void getters', () => {
+  function simulateScalarError(fnName, fallbackReturn, invoke, expectedMsg = 'Null query handle') {
+    const orig = c[fnName];
+    c[fnName] = () => {
+      // Trigger a real native error in lazyorm_last_error() via C ABI
+      c.query_to_sql(null);
+      return fallbackReturn;
+    };
+    try {
+      assert.throws(invoke, new RegExp(expectedMsg));
+      // Error state must be cleared after throwing
+      assert.is(c.last_error(), '');
+    } finally {
+      c[fnName] = orig;
+      c.clear_error();
+    }
+  }
+
+  withNativeTracker(() => {
+    // 1. Transaction.count() & Transaction.queries() & Transaction.kind()
+    const tx = new LazyTransaction();
+    // Legitimate zero count succeeds when no error exists
+    assert.is(tx.count(), 0);
+    assert.equal(tx.queries(), []);
+    assert.is(tx.kind(), 0);
+
+    // Simulated transaction_count returning 0 while lazyorm_last_error() is set must throw
+    simulateScalarError('transaction_count', 0, () => tx.count());
+    simulateScalarError('transaction_count', 0, () => tx.queries());
+    simulateScalarError('transaction_kind', 0, () => tx.kind());
+
+    // Transaction.fromHandle cleans up handle if transaction_kind fails
+    {
+      const rawTx = c.transaction_create();
+      simulateScalarError('transaction_kind', 0, () => Transaction.fromHandle(rawTx));
+    }
+
+    // 2. DbVariant & DbList & native row/batch scalar getters
+    const vNull = new DbVariant(null);
+    const vInt = new DbVariant(0);
+    const vFalse = new DbVariant(false);
+    const vEmptyList = new DbVariant([]);
+    const list = new DbList();
+    assert.is(vNull.isNull(), true);
+    assert.is(vNull.isEmpty(), true);
+    assert.is(vInt.length(), 1);
+    assert.is(vInt.toInt64(), 0n);
+    assert.is(vInt.toUInt64(), 0n);
+    assert.is(vInt.toDouble(), 0);
+    assert.is(vFalse.toBool(), false);
+    assert.is(vEmptyList.listSize(), 0);
+    assert.is(list.size(), 0);
+    assert.is(list.empty(), true);
+
+    simulateScalarError('variant_kind', 0, () => vInt.kind());
+    simulateScalarError('variant_is_null', true, () => vInt.isNull());
+    simulateScalarError('variant_is_blob', false, () => vInt.isBlob());
+    simulateScalarError('variant_is_list', false, () => vInt.isList());
+    simulateScalarError('variant_is_numeric', false, () => vInt.isNumeric());
+    simulateScalarError('variant_is_empty', true, () => vInt.isEmpty());
+    simulateScalarError('variant_is_update', false, () => vInt.isUpdate());
+    simulateScalarError('variant_length', 0, () => vInt.length());
+    simulateScalarError('variant_to_bool', false, () => vFalse.toBool());
+    simulateScalarError('variant_to_i64', 0n, () => vInt.toInt64());
+    simulateScalarError('variant_to_u64', 0n, () => vInt.toUInt64());
+    simulateScalarError('variant_to_double', 0.0, () => vInt.toDouble());
+    simulateScalarError('variant_list_size', 0, () => vEmptyList.listSize());
+    simulateScalarError('variant_contains', false, () => vInt.contains('0'));
+    simulateScalarError('variant_starts_with', false, () => vInt.startsWith('0'));
+    simulateScalarError('variant_equals', false, () => vInt.equals(0));
+    simulateScalarError('list_size', 0, () => list.size());
+
+    const rowH = createNativeRow({});
+    try {
+      assert.equal(readNativeRow(rowH), {});
+      simulateScalarError('row_size', 0, () => readNativeRow(rowH));
+    } finally {
+      c.row_destroy(rowH);
+    }
+
+    const batchH = createNativeBatch([]);
+    try {
+      assert.equal(readNativeBatch(batchH), []);
+      simulateScalarError('batch_size', 0, () => readNativeBatch(batchH));
+    } finally {
+      c.batch_destroy(batchH);
+    }
+
+    // 3. WhereFilter & HavingFilter
+    const wf = new WhereFilter(['a', '=', 1]);
+    const hf = new HavingFilter(['COUNT(*)', '>', 1]);
+    const emptyWf = new WhereFilter();
+    const emptyHf = new HavingFilter();
+    assert.is(emptyWf.empty(), true);
+    assert.is(emptyHf.empty(), true);
+    assert.is(wf.equals(emptyWf), false);
+    assert.is(hf.equals(emptyHf), false);
+
+    simulateScalarError('where_is_empty', true, () => wf.empty());
+    simulateScalarError('where_equals', false, () => wf.equals(emptyWf));
+    simulateScalarError('where_nested_count', 0, () => wf.nestedWhereFilters());
+    simulateScalarError('where_token_group_count', 0, () => wf.nestedDbVariant());
+    simulateScalarError('where_token_group_size', 0, () => wf.nestedDbVariant());
+    simulateScalarError('having_is_empty', true, () => hf.empty());
+    simulateScalarError('having_equals', false, () => hf.equals(emptyHf));
+
+    // 4. FilteringAbstractLazy
+    const flt = new FilteringLazy();
+    assert.is(flt.kind(), 0);
+    assert.is(flt.reservedFilter(), Filters.None);
+    assert.equal(flt.limitConditions(), []);
+    assert.equal(flt.orderConditions(), []);
+    assert.equal(flt.groupConditions(), []);
+
+    simulateScalarError('filter_kind', 0, () => flt.kind());
+    simulateScalarError('filter_reserved', Filters.None, () => flt.reservedFilter());
+    simulateScalarError('filter_limit_count', 0, () => flt.limitConditions());
+    simulateScalarError('filter_order_count', 0, () => flt.orderConditions());
+    simulateScalarError('filter_group_count', 0, () => flt.groupConditions());
+    {
+      const rawFlt = c.filter_create();
+      simulateScalarError('filter_kind', 0, () => FilteringAbstractLazy.fromHandle(rawFlt));
+    }
+
+    // 5. Query, ParameterizedQuery, RawScanResult, RawQuery
+    const q = new LazyOrm();
+    assert.is(q.kind(), 0);
+    assert.is(q.queryType(), Query.UNDEFINED);
+    simulateScalarError('query_kind', 0, () => q.kind());
+    simulateScalarError('query_type', Query.UNDEFINED, () => q.queryType());
+    {
+      const rawQ = c.query_create();
+      simulateScalarError('query_kind', 0, () => AbstractLazy.fromHandle(rawQ));
+    }
+
+    const pgQ = new PostgreLazy('users', Query.SELECT);
+    pgQ.addPropertyKey('id');
+    const pq = pgQ.buildParameterized();
+    assert.is(pq.paramCount(), 0);
+    simulateScalarError('parameterized_query_sql', '', () => pq.sql);
+    simulateScalarError('parameterized_query_param_count', 0, () => pq.paramCount());
+
+    const scan = RawQuery.scan('SELECT 1', DBMS_TYPE.Postgres);
+    assert.is(scan.numberedContractSatisfied(0), true);
+    assert.is(scan.positionalContractSatisfied(1), false);
+    simulateScalarError('raw_numbered_contract_satisfied', false, () => scan.numberedContractSatisfied(0));
+    simulateScalarError('raw_positional_contract_satisfied', false, () => scan.positionalContractSatisfied(0));
+    simulateScalarError('raw_scan_result_is_valid', false, () => RawQuery.scan('SELECT $1', DBMS_TYPE.Postgres));
+    simulateScalarError('raw_scan_result_token_count', 0, () => RawQuery.scan('SELECT $1', DBMS_TYPE.Postgres));
+    simulateScalarError('raw_resolved_list_size', 0, () => RawQuery.resolveParameters({ a: 1 }));
+    simulateScalarError('raw_resolved_from_shorthand_at', false, () => RawQuery.resolveParameters({ a: 1 }));
+
+    // 6. JoinAbstract
+    const jm = new JoinMariadb();
+    assert.is(jm.count(), 0);
+    simulateScalarError('join_count', 0, () => jm.count());
+    simulateScalarError('join_clear', undefined, () => jm.clear());
+
+    // 7. ResultRow & Result
+    const rr = new ResultRow();
+    const res = new Result();
+    assert.is(rr.size(), 0);
+    assert.is(res.queryState(), QueryState.UNDEFINED);
+    assert.is(res.hasError(), false);
+    assert.is(res.affectedRows(), 0);
+    assert.is(res.insertId(), 0n);
+    assert.is(res.columnsSize(), 0);
+    assert.is(res.rowCount(), 0);
+
+    simulateScalarError('result_row_size', 0, () => rr.size());
+    simulateScalarError('result_row_clear', undefined, () => rr.clear());
+    simulateScalarError('result_query_state', QueryState.UNDEFINED, () => res.queryState());
+    simulateScalarError('result_has_error', false, () => res.hasError());
+    simulateScalarError('result_affected_rows', 0, () => res.affectedRows());
+    simulateScalarError('result_insert_id', 0n, () => res.insertId());
+    simulateScalarError('result_columns_size', 0, () => res.columnsSize());
+    simulateScalarError('result_row_count', 0, () => res.rowCount());
+    simulateScalarError('result_clear', undefined, () => res.clear());
+
+    // 8. Stale error from a previous failed native call must NOT leak into subsequent successful scalar calls
+    const staleChecks = [
+      () => assert.is(tx.count(), 0),
+      () => assert.is(tx.kind(), 0),
+      () => assert.is(vNull.isNull(), true),
+      () => assert.is(vNull.isEmpty(), true),
+      () => assert.is(vInt.length(), 1),
+      () => assert.is(vInt.toInt64(), 0n),
+      () => assert.is(vInt.toUInt64(), 0n),
+      () => assert.is(vInt.toDouble(), 0),
+      () => assert.is(vFalse.toBool(), false),
+      () => assert.is(vEmptyList.listSize(), 0),
+      () => assert.is(list.size(), 0),
+      () => assert.is(emptyWf.empty(), true),
+      () => assert.is(emptyHf.empty(), true),
+      () => assert.is(flt.kind(), 0),
+      () => assert.is(flt.reservedFilter(), Filters.None),
+      () => assert.equal(flt.limitConditions(), []),
+      () => assert.is(q.kind(), 0),
+      () => assert.is(q.queryType(), Query.UNDEFINED),
+      () => assert.is(pq.paramCount(), 0),
+      () => assert.ok(pq.sql.length > 0),
+      () => assert.is(scan.numberedContractSatisfied(0), true),
+      () => assert.is(jm.count(), 0),
+      () => assert.is(rr.size(), 0),
+      () => assert.is(res.rowCount(), 0),
+      () => assert.is(res.affectedRows(), 0),
+      () => assert.is(res.insertId(), 0n),
+      () => assert.is(res.hasError(), false),
+      () => assert.is(res.queryState(), QueryState.UNDEFINED),
+      () => assert.is(res.columnsSize(), 0),
+    ];
+
+    for (const check of staleChecks) {
+      // Populate thread-local native error directly without clearing it
+      assert.is(c.query_to_sql(null), null);
+      assert.ok(c.last_error().length > 0);
+      // Real native call clears stale error via guard_val/guard_void and returns legitimately
+      check();
+      assert.is(c.last_error(), '');
+    }
+
+    res.destroy();
+    rr.destroy();
+    jm.destroy();
+    scan.destroy();
+    pq.destroy();
+    pgQ.destroy();
+    q.destroy();
+    flt.destroy();
+    emptyHf.destroy();
+    emptyWf.destroy();
+    hf.destroy();
+    wf.destroy();
+    list.destroy();
+    vEmptyList.destroy();
+    vFalse.destroy();
+    vInt.destroy();
+    vNull.destroy();
+    tx.destroy();
+  });
 });
 
 test.run();
