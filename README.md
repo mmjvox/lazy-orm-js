@@ -61,7 +61,7 @@ ins.putPropertyDirect('age', 36);
 ### 3. WHERE, HAVING & Nested Filter Expressions
 
 ```js
-import { MariadbLazy, Query, WhereFilter, HavingFilter } from 'lazy-orm-js';
+import { MariadbLazy, Query, Filters, WhereFilter, HavingFilter } from 'lazy-orm-js';
 
 const q = new MariadbLazy('orders', Query.SELECT);
 q.setProperties(['user_id', 'SUM(amount) AS total']);
@@ -129,15 +129,17 @@ const sql = tx.queryString(); // START TRANSACTION; UPDATE ...; COMMIT;
 import { Result, ResultRow } from 'lazy-orm-js';
 
 const res = new Result();
-res.setColumns(['id', 'name']);
+res.setColumnNames(['id', 'name']);
 const row = new ResultRow();
-row.appendValue(1);
-row.appendValue('Ada');
-res.appendRow(row);
+row.insert('id', 1);
+row.insert('name', 'Ada');
+res.pushRow(row);
 
 for (const r of res) {
-  console.log(r.valueByName('id'), r.value(1));
+  console.log(r.value('id'), r.value('name'));
 }
+row.destroy();
+res.destroy();
 ```
 
 ## Supported Backends & Inherited Limitations

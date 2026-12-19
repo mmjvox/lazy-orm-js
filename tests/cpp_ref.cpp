@@ -642,6 +642,39 @@ int main() {
                   << "      \"sqlite\": " << pqToJson(sqPq) << "\n"
                   << "    }\n";
 
+        std::cout << "  },\n";
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 6: Query-type parity (DELETE, INSERT_IGNORE, INSERT_UPDATE, CONTAINS, RAW_QUERY)
+    // ------------------------------------------------------------------
+    {
+        std::cout << "  \"phase6_query_types\": {\n";
+
+        LazyOrm::MariadbLazy del("users", LazyOrm::DELETE);
+        del.setNestedWhere(LazyOrm::WhereFilter({"id", "=", static_cast<int64_t>(42)}));
+        std::cout << "    \"mariadb_delete\": " << pqToJson(del.buildParameterized()) << ",\n";
+
+        LazyOrm::PostgreLazy insIgn("users", LazyOrm::INSERT_IGNORE);
+        insIgn.setProperty("id", 1);
+        insIgn.setProperty("name", "Ada");
+        std::cout << "    \"pg_insert_ignore\": " << pqToJson(insIgn.buildParameterized()) << ",\n";
+
+        LazyOrm::SqliteLazy insUpd("users", LazyOrm::INSERT_UPDATE);
+        insUpd.setPrimaryKey("id");
+        insUpd.setProperty("id", 1);
+        insUpd.setProperty("name", "Ada");
+        std::cout << "    \"sqlite_insert_update\": " << pqToJson(insUpd.buildParameterized()) << ",\n";
+
+        LazyOrm::MariadbLazy cont("users", LazyOrm::CONTAINS);
+        cont.setNestedWhere(LazyOrm::WhereFilter({"email", "=", "ada@example.com"}));
+        std::cout << "    \"mariadb_contains\": " << pqToJson(cont.buildParameterized()) << ",\n";
+
+        LazyOrm::PostgreLazy raw;
+        raw.setQueryType(LazyOrm::RAW_QUERY);
+        raw.setTableName("SELECT * FROM logs WHERE id = 1;");
+        std::cout << "    \"pg_raw_query\": " << jsonEscape(raw.queryString()) << "\n";
+
         std::cout << "  }\n";
     }
 

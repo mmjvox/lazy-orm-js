@@ -122,5 +122,12 @@
       "mariadb": {"sql":"INSERT INTO audit_items (`blob`,`empty_str`,`id`,`nul_str`,`null_val`,`uid`,`utf8`) VALUES (?,?,?,?,?,?,?) ;","params":[{"kind":"blob","value":[0,255,42]},{"kind":"string","value":""},{"kind":"int","value":"9223372036854775807"},{"kind":"string","value":"a\u0000b"},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"string","value":"سلام 🚀"}]},
       "sqlite": {"sql":"INSERT INTO audit_items (`blob`,`empty_str`,`id`,`nul_str`,`null_val`,`uid`,`utf8`) VALUES (?,?,?,?,?,?,?) ;","params":[{"kind":"blob","value":[0,255,42]},{"kind":"string","value":""},{"kind":"int","value":"9223372036854775807"},{"kind":"string","value":"a\u0000b"},{"kind":"null","value":null},{"kind":"uint","value":"18446744073709551615"},{"kind":"string","value":"سلام 🚀"}]}
     }
+  },
+  "phase6_query_types": {
+    "mariadb_delete": {"sql":"DELETE FROM users WHERE (`id` = ?) ;","params":[{"kind":"int","value":"42"}]},
+    "pg_insert_ignore": {"sql":"INSERT INTO users (\"id\",\"name\") VALUES ($1,$2) ON CONFLICT DO NOTHING;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"Ada"}]},
+    "sqlite_insert_update": {"sql":"INSERT INTO users (`id`,`name`) VALUES (?,?) ;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"Ada"}]},
+    "mariadb_contains": {"sql":"SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM users WHERE (`email` = ?) ;","params":[{"kind":"string","value":"ada@example.com"}]},
+    "pg_raw_query": "SELECT * FROM logs WHERE id = 1;"
   }
 }
