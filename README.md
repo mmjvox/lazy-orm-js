@@ -43,6 +43,8 @@ lib/native/<platform>-<arch>/liblazy-orm-wrapper.{so,dylib,dll}
 ```
 You can override this path using the `LAZY_ORM_LIBRARY_PATH` environment variable.
 
+Currently, a prebuilt native binary is bundled only for `linux-x64` (requiring at least `GLIBC_2.32`, `GLIBCXX_3.4.32`, and `CXXABI_1.3.9`). Other platforms and architectures must build `lazy-orm-wrapper` from source and set `LAZY_ORM_LIBRARY_PATH`.
+
 ## Running Tests
 
 ```bash

@@ -87,6 +87,45 @@ test('npm pack and clean external consumer installation', () => {
       );
     }
     assert.ok(failed, 'Expected import to fail when LAZY_ORM_LIBRARY_PATH is invalid');
+
+    // Test missing prebuilt binary resolution path (no override, no bundled binary for current platform-arch)
+    const nativePlatformDir = path.join(
+      consumerDir,
+      'node_modules',
+      'lazy-orm-js',
+      'lib',
+      'native',
+      `${process.platform}-${process.arch}`
+    );
+    fs.rmSync(nativePlatformDir, { recursive: true, force: true });
+
+    let missingBinaryFailed = false;
+    try {
+      const envWithoutOverride = { ...process.env };
+      delete envWithoutOverride.LAZY_ORM_LIBRARY_PATH;
+      execFileSync(
+        process.execPath,
+        ['--input-type=module', '-e', "import 'lazy-orm-js';"],
+        {
+          cwd: consumerDir,
+          env: envWithoutOverride,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }
+      );
+    } catch (err) {
+      missingBinaryFailed = true;
+      const stderr = err.stderr || '';
+      assert.ok(
+        stderr.includes(`No prebuilt lazy-orm-wrapper native binary found for ${process.platform}-${process.arch}`),
+        `Expected platform-arch error message, got: ${stderr}`
+      );
+      assert.ok(
+        stderr.includes('LAZY_ORM_LIBRARY_PATH'),
+        `Expected LAZY_ORM_LIBRARY_PATH guidance, got: ${stderr}`
+      );
+    }
+    assert.ok(missingBinaryFailed, 'Expected import to fail when prebuilt binary is missing');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
