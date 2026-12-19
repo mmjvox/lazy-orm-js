@@ -29,6 +29,117 @@ JavaScript/Node.js bindings for [`lazy-orm-cpp`](https://github.com/mmjvox/lazy-
 | Empty SQL `""` failure sentinel | Thrown `Error` with `lazyorm_last_error()` message |
 | RAII destructors | `FinalizationRegistry` + explicit `.destroy()` (idempotent) |
 
+## Translation Examples (C++ → JavaScript)
+
+### 1. Database-Specific Builder & SELECT Query
+
+```cpp
+// C++
+MariadbLazy q("users", Query::SELECT);
+q << "id" << "name";
+```
+
+```js
+// JavaScript
+import { MariadbLazy, Query } from 'lazy-orm-js';
+
+const q = new MariadbLazy('users', Query.SELECT);
+q.addPropertyKey('id').addPropertyKey('name');
+const sql = q.queryString(); // SELECT `id`, `name` FROM `users`
+```
+
+### 2. Assigning Properties (INSERT / UPDATE)
+
+```js
+import { PostgreLazy, Query } from 'lazy-orm-js';
+
+const ins = new PostgreLazy('users', Query.INSERT);
+ins.setProperty('name', 'Ada');
+ins.putPropertyDirect('age', 36);
+```
+
+### 3. WHERE, HAVING & Nested Filter Expressions
+
+```js
+import { MariadbLazy, Query, WhereFilter, HavingFilter } from 'lazy-orm-js';
+
+const q = new MariadbLazy('orders', Query.SELECT);
+q.setProperties(['user_id', 'SUM(amount) AS total']);
+
+// Nested WHERE: (status = 'paid' OR status = 'shipped') AND amount > 10
+const wf = new WhereFilter([
+  [['status', '=', 'paid'], 'OR', ['status', '=', 'shipped']],
+  'AND',
+  ['amount', '>', 10],
+]);
+q.appendWhere(wf);
+
+// HAVING filter
+q.setFilter(Filters.GROUPBY, 'user_id');
+q.appendHaving(new HavingFilter(['SUM(amount)', '>', 100]));
+```
+
+### 4. Joins (MariaDB)
+
+```js
+import { JoinMariadb, Joined, JoinRole, MariadbLazy, Query } from 'lazy-orm-js';
+
+const users = new MariadbLazy('users', Query.SELECT);
+users.addPropertyKey('id').addPropertyKey('name');
+
+const orders = new MariadbLazy('orders', Query.SELECT);
+orders.addPropertyKey('total');
+
+const join = new JoinMariadb();
+join.setPrimary(users);
+join.setJoins([new Joined(JoinRole.InnerJoin, orders, 'user_id', 'id')]);
+const sql = join.queryString();
+```
+
+### 5. Parameterized Query Generation & DbVariant Typed Values
+
+```js
+import { PostgreLazy, Query, DbVariant } from 'lazy-orm-js';
+
+const q = new PostgreLazy('logs', Query.INSERT);
+q.setProperty('id', DbVariant.fromInt64(9007199254740993n));
+q.setProperty('payload', new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+q.setProperty('note', null);
+
+const pq = q.buildParameterized();
+// pq.sql -> INSERT INTO "logs" ("id", "payload", "note") VALUES ($1, $2, $3)
+// pq.paramsAsJS() -> [9007199254740993n, Uint8Array(4), null]
+```
+
+### 6. Transactions
+
+```js
+import { TransactionMariadb, MariadbLazy, Query } from 'lazy-orm-js';
+
+const q1 = new MariadbLazy('accounts', Query.UPDATE);
+q1.setProperty('balance', 90).appendWhere(['id', '=', 1]);
+
+const tx = new TransactionMariadb([q1]);
+const sql = tx.queryString(); // START TRANSACTION; UPDATE ...; COMMIT;
+```
+
+### 7. Results and Rows
+
+```js
+import { Result, ResultRow } from 'lazy-orm-js';
+
+const res = new Result();
+res.setColumns(['id', 'name']);
+const row = new ResultRow();
+row.appendValue(1);
+row.appendValue('Ada');
+res.appendRow(row);
+
+for (const r of res) {
+  console.log(r.valueByName('id'), r.value(1));
+}
+```
+
 ## Supported Backends & Inherited Limitations
 
 - **Query Builders**: `LazyOrm` (generic), `MariadbLazy`, `PostgreLazy`, `SqliteLazy`.

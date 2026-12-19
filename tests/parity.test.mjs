@@ -522,4 +522,60 @@ test('Error handling: invalid inputs and unsupported DBMS operations', () => {
   assert.throws(() => new DbVariant({ unsupported: 'object' }), TypeError);
 });
 
+test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT, COUNT, CONTAINS, RAW_QUERY', () => {
+  // DELETE
+  const del = new MariadbLazy('users', Query.DELETE);
+  del.appendWhere(['id', '=', 42n]);
+  const delPq = del.buildParameterized();
+  assert.is(delPq.sql, 'DELETE FROM users WHERE (`id` = ?) ;');
+  assert.equal(delPq.paramsAsJS(), [42]);
+  del.destroy();
+
+  // INSERT_IGNORE (PostgreSQL)
+  const insIgn = new PostgreLazy('users', Query.INSERT_IGNORE);
+  insIgn.setProperty('id', 1);
+  insIgn.setProperty('name', 'Ada');
+  const insIgnPq = insIgn.buildParameterized();
+  assert.is(insIgnPq.sql, 'INSERT INTO users ("id","name") VALUES ($1,$2) ON CONFLICT DO NOTHING;');
+  assert.equal(insIgnPq.paramsAsJS(), [1, 'Ada']);
+  insIgn.destroy();
+
+  // INSERT_UPDATE (SQLite)
+  const insUpd = new SqliteLazy('users', Query.INSERT_UPDATE);
+  insUpd.setPrimaryKey('id');
+  insUpd.setProperty('id', 1);
+  insUpd.setProperty('name', 'Ada');
+  const insUpdPq = insUpd.buildParameterized();
+  assert.ok(insUpdPq.sql.includes('INSERT') && insUpdPq.sql.includes('users'));
+  assert.equal(insUpdPq.paramsAsJS(), [1, 'Ada']);
+  insUpd.destroy();
+
+  // SELECT_DISTINCT
+  const dist = new MariadbLazy('users', Query.SELECT_DISTINCT);
+  dist.addPropertyKey('role');
+  assert.is(dist.queryString(), 'SELECT DISTINCT `role` FROM users;');
+  dist.destroy();
+
+  // COUNT
+  const cnt = new SqliteLazy('users', Query.COUNT);
+  cnt.setCountType(['*']);
+  assert.is(cnt.queryString(), 'SELECT COUNT(*) AS "count" FROM users;');
+  cnt.destroy();
+
+  // CONTAINS
+  const cont = new MariadbLazy('users', Query.CONTAINS);
+  cont.appendWhere(['email', '=', 'ada@example.com']);
+  const contPq = cont.buildParameterized();
+  assert.ok(contPq.sql.includes('users') && contPq.sql.includes('email'));
+  assert.equal(contPq.paramsAsJS(), ['ada@example.com']);
+  cont.destroy();
+
+  // RAW_QUERY
+  const raw = new PostgreLazy();
+  raw.setQueryType(Query.RAW_QUERY);
+  raw.setTableName('SELECT * FROM logs WHERE id = 1;');
+  assert.is(raw.queryString(), 'SELECT * FROM logs WHERE id = 1;');
+  raw.destroy();
+});
+
 test.run();
