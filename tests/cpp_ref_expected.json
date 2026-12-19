@@ -128,6 +128,7 @@
     "pg_insert_ignore": {"sql":"INSERT INTO users (\"id\",\"name\") VALUES ($1,$2) ON CONFLICT DO NOTHING;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"Ada"}]},
     "sqlite_insert_update": {"sql":"INSERT INTO users (`id`,`name`) VALUES (?,?) ;","params":[{"kind":"int","value":"1"},{"kind":"string","value":"Ada"}]},
     "mariadb_contains": {"sql":"SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM users WHERE (`email` = ?) ;","params":[{"kind":"string","value":"ada@example.com"}]},
-    "pg_raw_query": "SELECT * FROM logs WHERE id = 1;"
+    "pg_raw_query": "SELECT * FROM logs WHERE id = 1;",
+    "sqlite_count": "SELECT COUNT(*) AS \"count\" FROM users;"
   }
 }

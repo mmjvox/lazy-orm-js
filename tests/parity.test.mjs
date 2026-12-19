@@ -531,7 +531,7 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   del.appendWhere(['id', '=', 42n]);
   const delPq = del.buildParameterized();
   assert.is(delPq.sql, q6.mariadb_delete.sql);
-  assert.equal(delPq.paramsAsJS(), [42]);
+  assert.equal(serializeParams(delPq), normalizeExpectedParams(q6.mariadb_delete.params));
   del.destroy();
 
   // INSERT_IGNORE (PostgreLazy) against C++ reference
@@ -540,7 +540,7 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   insIgn.setProperty('name', 'Ada');
   const insIgnPq = insIgn.buildParameterized();
   assert.is(insIgnPq.sql, q6.pg_insert_ignore.sql);
-  assert.equal(insIgnPq.paramsAsJS(), [1, 'Ada']);
+  assert.equal(serializeParams(insIgnPq), normalizeExpectedParams(q6.pg_insert_ignore.params));
   insIgn.destroy();
 
   // INSERT_UPDATE (SqliteLazy) against C++ reference
@@ -550,7 +550,7 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   insUpd.setProperty('name', 'Ada');
   const insUpdPq = insUpd.buildParameterized();
   assert.is(insUpdPq.sql, q6.sqlite_insert_update.sql);
-  assert.equal(insUpdPq.paramsAsJS(), [1, 'Ada']);
+  assert.equal(serializeParams(insUpdPq), normalizeExpectedParams(q6.sqlite_insert_update.params));
   insUpd.destroy();
 
   // SELECT_DISTINCT (MariadbLazy) against phase2_audit C++ reference
@@ -559,10 +559,10 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   assert.is(dist.queryString(), p2.select_distinct);
   dist.destroy();
 
-  // COUNT (SqliteLazy)
+  // COUNT (SqliteLazy) against C++ reference
   const cnt = new SqliteLazy('users', Query.COUNT);
   cnt.setCountType(['*']);
-  assert.is(cnt.queryString(), 'SELECT COUNT(*) AS "count" FROM users;');
+  assert.is(cnt.queryString(), q6.sqlite_count);
   cnt.destroy();
 
   // CONTAINS (MariadbLazy) against C++ reference
@@ -570,7 +570,7 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   cont.appendWhere(['email', '=', 'ada@example.com']);
   const contPq = cont.buildParameterized();
   assert.is(contPq.sql, q6.mariadb_contains.sql);
-  assert.equal(contPq.paramsAsJS(), ['ada@example.com']);
+  assert.equal(serializeParams(contPq), normalizeExpectedParams(q6.mariadb_contains.params));
   cont.destroy();
 
   // RAW_QUERY (PostgreLazy) against C++ reference

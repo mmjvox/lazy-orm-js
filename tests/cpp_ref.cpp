@@ -673,7 +673,11 @@ int main() {
         LazyOrm::PostgreLazy raw;
         raw.setQueryType(LazyOrm::RAW_QUERY);
         raw.setTableName("SELECT * FROM logs WHERE id = 1;");
-        std::cout << "    \"pg_raw_query\": " << jsonEscape(raw.queryString()) << "\n";
+        std::cout << "    \"pg_raw_query\": " << jsonEscape(raw.queryString()) << ",\n";
+
+        LazyOrm::SqliteLazy cnt("users", LazyOrm::COUNT);
+        cnt.setCountType({"*"});
+        std::cout << "    \"sqlite_count\": " << jsonEscape(cnt.queryString()) << "\n";
 
         std::cout << "  }\n";
     }
