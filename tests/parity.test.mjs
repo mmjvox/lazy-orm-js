@@ -530,18 +530,26 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   const del = new MariadbLazy('users', Query.DELETE);
   del.appendWhere(['id', '=', 42n]);
   const delPq = del.buildParameterized();
-  assert.is(delPq.sql, q6.mariadb_delete.sql);
-  assert.equal(serializeParams(delPq), normalizeExpectedParams(q6.mariadb_delete.params));
-  del.destroy();
+  try {
+    assert.is(delPq.sql, q6.mariadb_delete.sql);
+    assert.equal(serializeParams(delPq), normalizeExpectedParams(q6.mariadb_delete.params));
+  } finally {
+    delPq.destroy();
+    del.destroy();
+  }
 
   // INSERT_IGNORE (PostgreLazy) against C++ reference
   const insIgn = new PostgreLazy('users', Query.INSERT_IGNORE);
   insIgn.setProperty('id', 1);
   insIgn.setProperty('name', 'Ada');
   const insIgnPq = insIgn.buildParameterized();
-  assert.is(insIgnPq.sql, q6.pg_insert_ignore.sql);
-  assert.equal(serializeParams(insIgnPq), normalizeExpectedParams(q6.pg_insert_ignore.params));
-  insIgn.destroy();
+  try {
+    assert.is(insIgnPq.sql, q6.pg_insert_ignore.sql);
+    assert.equal(serializeParams(insIgnPq), normalizeExpectedParams(q6.pg_insert_ignore.params));
+  } finally {
+    insIgnPq.destroy();
+    insIgn.destroy();
+  }
 
   // INSERT_UPDATE (SqliteLazy) against C++ reference
   const insUpd = new SqliteLazy('users', Query.INSERT_UPDATE);
@@ -549,9 +557,13 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   insUpd.setProperty('id', 1);
   insUpd.setProperty('name', 'Ada');
   const insUpdPq = insUpd.buildParameterized();
-  assert.is(insUpdPq.sql, q6.sqlite_insert_update.sql);
-  assert.equal(serializeParams(insUpdPq), normalizeExpectedParams(q6.sqlite_insert_update.params));
-  insUpd.destroy();
+  try {
+    assert.is(insUpdPq.sql, q6.sqlite_insert_update.sql);
+    assert.equal(serializeParams(insUpdPq), normalizeExpectedParams(q6.sqlite_insert_update.params));
+  } finally {
+    insUpdPq.destroy();
+    insUpd.destroy();
+  }
 
   // SELECT_DISTINCT (MariadbLazy) against phase2_audit C++ reference
   const dist = new MariadbLazy('users', Query.SELECT_DISTINCT);
@@ -569,9 +581,13 @@ test('Query types parity: DELETE, INSERT_UPDATE, INSERT_IGNORE, SELECT_DISTINCT,
   const cont = new MariadbLazy('users', Query.CONTAINS);
   cont.appendWhere(['email', '=', 'ada@example.com']);
   const contPq = cont.buildParameterized();
-  assert.is(contPq.sql, q6.mariadb_contains.sql);
-  assert.equal(serializeParams(contPq), normalizeExpectedParams(q6.mariadb_contains.params));
-  cont.destroy();
+  try {
+    assert.is(contPq.sql, q6.mariadb_contains.sql);
+    assert.equal(serializeParams(contPq), normalizeExpectedParams(q6.mariadb_contains.params));
+  } finally {
+    contPq.destroy();
+    cont.destroy();
+  }
 
   // RAW_QUERY (PostgreLazy) against C++ reference
   const raw = new PostgreLazy();
