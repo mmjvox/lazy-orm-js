@@ -111,7 +111,7 @@ test('UPDATE with property assignments and WHERE', () => {
     assert.ok(sql.includes('UPDATE admins'), sql);
     assert.ok(sql.includes('SET'), sql);
     assert.ok(sql.includes('WHERE'), sql);
-    assert.ok(sql.includes('10'), sql);
+    assert.ok(sql.includes("WHERE (`id` = '10')"), sql);
   } finally {
     q.destroy();
   }
