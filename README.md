@@ -27,6 +27,85 @@ npm install lazy-orm-js
 
 ## Query Builder Usage
 
+`lazy-orm-js` supports the original JSON-like, subscript-based LazyOrm API using `LazyOp` alongside the method-based API.
+
+### JSON-like / Subscript API (Primary)
+
+#### SELECT
+
+```js
+import { LazyOp, MariadbLazy } from 'lazy-orm-js';
+
+const q = new MariadbLazy();
+q[LazyOp.SELECT] = 'admins';
+q[LazyOp.PROPERTIES] = ['id', 'username', 'roles', 'disabled', 'tries'];
+q[LazyOp.WHERE] = [['id', '=', 10]];
+
+const sql = q.queryString();
+```
+
+#### INSERT
+
+```js
+import { LazyOp, MariadbLazy } from 'lazy-orm-js';
+
+const q = new MariadbLazy();
+q[LazyOp.INSERT] = 'admins';
+q['username'] = 'admin';
+q['password'] = 'secret';
+q['disabled'] = false;
+q['tries'] = 0;
+
+const sql = q.queryString();
+```
+
+#### UPDATE
+
+```js
+import { LazyOp, MariadbLazy } from 'lazy-orm-js';
+
+const q = new MariadbLazy();
+q[LazyOp.UPDATE] = 'admins';
+q['disabled'] = true;
+q['tries'] = 3;
+q[LazyOp.WHERE] = [['id', '=', 10]];
+
+const sql = q.queryString();
+```
+
+#### DELETE
+
+```js
+import { LazyOp, MariadbLazy } from 'lazy-orm-js';
+
+const q = new MariadbLazy();
+q[LazyOp.DELETE] = 'admins';
+q[LazyOp.WHERE] = [['id', '=', 10]];
+
+const sql = q.queryString();
+```
+
+#### Nested WHERE & Parameterized Queries
+
+```js
+import { LazyOp, PostgreLazy, Where } from 'lazy-orm-js';
+
+const q = new PostgreLazy();
+q[LazyOp.SELECT] = 'users';
+q[LazyOp.PROPERTIES] = ['id', 'username'];
+q[LazyOp.WHERE] = [
+  [['age', '>=', 18], Where.AND, ['active', '=', true]],
+  Where.OR,
+  ['role', '=', 'admin'],
+];
+
+const pq = q.buildParameterized();
+console.log(pq.sql, pq.paramsAsJS());
+pq.destroy();
+```
+
+### Method-based API (Alternative)
+
 Import the dialect-specific builder (or generic `LazyOrm`) and `Query` enum, configure columns/properties, and call `queryString()` to generate SQL:
 
 ```js

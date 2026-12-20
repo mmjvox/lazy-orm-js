@@ -27,6 +27,7 @@ import {
   SqliteFilteringLazy,
 } from './lib/FilteringLazy.mjs';
 import {
+  LazyOp,
   AbstractLazy,
   LazyOrm,
   MariadbLazy,
@@ -56,6 +57,7 @@ export function libraryVersion() {
 
 export {
   // Enums & Tag Constants
+  LazyOp,
   Status,
   DBMS_TYPE,
   BuilderKind,
