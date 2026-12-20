@@ -3,8 +3,7 @@ import * as assert from 'uvu/assert';
 import {
   LazyOp,
   Query,
-  Where,
-  Filters,
+  DBMS_TYPE,
   AbstractLazy,
   LazyOrm,
   MariadbLazy,
@@ -13,6 +12,7 @@ import {
   DbList,
   DbVariant,
 } from '../index.mjs';
+import { c } from '../lib/native.mjs';
 
 test('LazyOp exports expected operation keys', () => {
   assert.is(LazyOp.SELECT, 'SELECT');
@@ -23,14 +23,16 @@ test('LazyOp exports expected operation keys', () => {
   assert.is(LazyOp.BULK_INSERT, 'BULK_INSERT');
   assert.is(LazyOp.INSERT_IGNORE, 'INSERT_IGNORE');
   assert.is(LazyOp.BULK_UPDATE, 'BULK_UPDATE');
+  assert.is(LazyOp.FilterNone, 'None');
+  assert.is(LazyOp.ORDERBY, 'ORDERBY');
+  assert.is(LazyOp.LIMIT, 'LIMIT');
+  assert.is(LazyOp.HAVING, 'HAVING');
+  assert.is(LazyOp.GROUPBY, 'GROUPBY');
+  assert.is(LazyOp.WhereNone, 'NNone');
   assert.is(LazyOp.WHERE, 'WHERE');
   assert.is(LazyOp.AND, 'AND');
   assert.is(LazyOp.OR, 'OR');
   assert.is(LazyOp.NOT, 'NOT');
-  assert.is(LazyOp.HAVING, 'HAVING');
-  assert.is(LazyOp.GROUPBY, 'GROUPBY');
-  assert.is(LazyOp.ORDERBY, 'ORDERBY');
-  assert.is(LazyOp.LIMIT, 'LIMIT');
   assert.is(LazyOp.PROPERTIES, 'properties');
 });
 
@@ -109,7 +111,7 @@ test('UPDATE with property assignments and WHERE', () => {
     assert.ok(sql.includes('UPDATE admins'), sql);
     assert.ok(sql.includes('SET'), sql);
     assert.ok(sql.includes('WHERE'), sql);
-    assert.ok(sql.includes('`id` = 10') || sql.includes("`id` = '10'") || sql.includes('10'), sql);
+    assert.ok(sql.includes('10'), sql);
   } finally {
     q.destroy();
   }
@@ -133,19 +135,71 @@ test('Nested WHERE expressions via subscript API', () => {
   const q = new MariadbLazy();
   try {
     q[LazyOp.SELECT] = 'users';
+    q[LazyOp.PROPERTIES] = ['id', 'age'];
     q[LazyOp.WHERE] = [
-      [['age', '>=', 18], Where.AND, ['active', '=', true]],
-      Where.OR,
+      [['age', '>=', 18], 'AND', ['active', '=', true]],
+      'OR',
       ['role', '=', 'admin'],
     ];
 
     const sql = q.queryString();
-    assert.ok(sql.includes('AND'), sql);
-    assert.ok(sql.includes('OR'), sql);
-    assert.ok(sql.includes('`age`'), sql);
-    assert.ok(sql.includes('`role`'), sql);
+    assert.is(
+      sql,
+      "SELECT `age`,`id` FROM users WHERE (((`age` >= '18') AND (`active` = true)) OR (`role` = 'admin')) ;"
+    );
   } finally {
     q.destroy();
+  }
+});
+
+test('LazyOp.HAVING assignment and generated SQL', () => {
+  const q = new MariadbLazy();
+  try {
+    q[LazyOp.SELECT] = 'orders';
+    q[LazyOp.PROPERTIES] = ['user_id', 'COUNT(*) AS cnt'];
+    q[LazyOp.GROUPBY] = ['user_id'];
+    q[LazyOp.HAVING] = ['COUNT(*)', '>', 5];
+
+    const sql = q.queryString();
+    assert.is(sql, "SELECT `user_id`,COUNT(*) FROM orders GROUP BY `user_id` HAVING (`COUNT(*)` > '5') ;");
+  } finally {
+    q.destroy();
+  }
+});
+
+test('LazyOp.AND, LazyOp.OR, LazyOp.NOT route to setNestedWhere matching historical behavior', () => {
+  for (const op of [LazyOp.AND, LazyOp.OR, LazyOp.NOT]) {
+    const q = new MariadbLazy();
+    try {
+      q[LazyOp.SELECT] = 'users';
+      q[LazyOp.PROPERTIES] = ['id'];
+      q[op] = [['a', '=', 1]];
+      assert.is(q.queryString(), "SELECT `id` FROM users WHERE (`a` = '1') ;");
+    } finally {
+      q.destroy();
+    }
+  }
+});
+
+test('LazyOp.FilterNone and LazyOp.WhereNone match historical behavior', () => {
+  const qFilterNone = new MariadbLazy();
+  try {
+    qFilterNone[LazyOp.SELECT] = 'users';
+    qFilterNone[LazyOp.PROPERTIES] = ['id'];
+    qFilterNone[LazyOp.FilterNone] = ['ignored'];
+    assert.is(qFilterNone.queryString(), 'SELECT `id` FROM users;');
+  } finally {
+    qFilterNone.destroy();
+  }
+
+  const qWhereNone = new MariadbLazy();
+  try {
+    qWhereNone[LazyOp.SELECT] = 'users';
+    qWhereNone[LazyOp.PROPERTIES] = ['id'];
+    qWhereNone[LazyOp.WhereNone] = [['x', '=', 1]];
+    assert.is(qWhereNone.queryString(), "SELECT `id` FROM users WHERE (`x` = '1') ;");
+  } finally {
+    qWhereNone.destroy();
   }
 });
 
@@ -182,7 +236,7 @@ test('Works across MariaDB, PostgreSQL, SQLite, and generic LazyOrm', () => {
       q[LazyOp.WHERE] = [['id', '=', 1]];
       assert.is(q.queryType(), Query.SELECT);
       assert.is(q.tableName(), 'items');
-      const sql = q.queryString();
+      const sql = Cls === LazyOrm ? q.queryString(DBMS_TYPE.MariaDB) : q.queryString();
       assert.ok(sql.includes('SELECT'), sql);
     } finally {
       q.destroy();
@@ -206,6 +260,93 @@ test('Reading properties via subscript API returns DbVariant', () => {
   }
 });
 
+test('Property name collisions preserve class methods and inherited properties', () => {
+  const q = new MariadbLazy();
+  try {
+    q[LazyOp.SELECT] = 'users';
+    q[LazyOp.PROPERTIES] = ['id'];
+
+    // Ordinary column names route to native storage.
+    q['name'] = 'Alice';
+    q['status'] = 'active';
+    const nameVal = q['name'];
+    try {
+      assert.is(nameVal.toJS(), 'Alice');
+    } finally {
+      nameVal.destroy();
+    }
+    const sql = q.queryString();
+    assert.ok(sql.includes('`name`'), sql);
+    assert.ok(sql.includes('`status`'), sql);
+
+    // Existing methods / Object.prototype keys remain intact (prop in target).
+    assert.is(typeof q.queryString, 'function');
+    assert.is(typeof q.toString, 'function');
+    assert.is(typeof q.clone, 'function');
+    assert.is(typeof q.destroy, 'function');
+    assert.is(typeof q.constructor, 'function');
+  } finally {
+    q.destroy();
+  }
+});
+
+test('Proxy behavior after clone(), convertTo(), toGeneric(), and fromHandle()', () => {
+  const orig = new MariadbLazy();
+  try {
+    orig[LazyOp.SELECT] = 'users';
+    orig[LazyOp.PROPERTIES] = ['id'];
+
+    const cloned = orig.clone();
+    try {
+      assert.ok(cloned instanceof MariadbLazy);
+      assert.is(cloned[LazyOp.SELECT], 'users');
+      cloned[LazyOp.SELECT] = 'admins';
+      assert.is(orig[LazyOp.SELECT], 'users');
+      assert.is(cloned[LazyOp.SELECT], 'admins');
+    } finally {
+      cloned.destroy();
+    }
+    // Destroying clone must not affect original handle.
+    assert.is(orig.isDestroyed, false);
+    assert.is(orig[LazyOp.SELECT], 'users');
+
+    const pg = orig.convertTo(DBMS_TYPE.Postgres);
+    try {
+      assert.ok(pg instanceof PostgreLazy);
+      assert.is(pg[LazyOp.SELECT], 'users');
+      pg[LazyOp.WHERE] = [['id', '=', 7]];
+      assert.is(pg.queryString(), 'SELECT "id" FROM users WHERE ("id" = \'7\') ;');
+    } finally {
+      pg.destroy();
+    }
+    assert.is(orig.isDestroyed, false);
+
+    const generic = orig.toGeneric();
+    try {
+      assert.ok(generic instanceof LazyOrm);
+      assert.is(generic[LazyOp.SELECT], 'users');
+      generic[LazyOp.PROPERTIES] = ['id', 'email'];
+      assert.ok(generic.queryString(DBMS_TYPE.Sqlite3).includes('email'));
+    } finally {
+      generic.destroy();
+    }
+
+    const rawHandle = c.query_create_for_dbms(DBMS_TYPE.Sqlite3);
+    const wrapped = AbstractLazy.fromHandle(rawHandle);
+    try {
+      assert.ok(wrapped instanceof SqliteLazy);
+      wrapped[LazyOp.SELECT] = 'notes';
+      wrapped[LazyOp.PROPERTIES] = ['id', 'body'];
+      assert.is(wrapped[LazyOp.SELECT], 'notes');
+      assert.ok(wrapped.queryString().includes('notes'));
+    } finally {
+      wrapped.destroy();
+    }
+  } finally {
+    orig.destroy();
+  }
+});
+
 test('Subscript API coexists with method-based API', () => {
   const q = new MariadbLazy('users', Query.SELECT);
   try {
@@ -222,25 +363,47 @@ test('Subscript API coexists with method-based API', () => {
   }
 });
 
-test('Proxy preserves instanceof, methods, and safe idempotent destroy', () => {
+test('Proxy preserves instanceof, methods, finalizer registration, and safe idempotent destroy', () => {
   const q = new MariadbLazy();
   assert.ok(q instanceof MariadbLazy);
   assert.ok(q instanceof AbstractLazy);
   assert.is(typeof q.queryString, 'function');
   assert.is(q.then, undefined);
   assert.is(q.toJSON, undefined);
+  assert.is(q.isDestroyed, false);
+  assert.ok(q._unregisterToken !== null);
   q.destroy();
+  assert.is(q.isDestroyed, true);
+  assert.is(q._unregisterToken, null);
   q.destroy(); // idempotent
+  assert.throws(() => q.queryString());
 });
 
-test('Repeated creation and disposal does not throw', () => {
+test('Repeated creation, cloning, conversion, and disposal does not throw or leak', () => {
   for (let i = 0; i < 100; i++) {
     const q = new MariadbLazy();
-    q[LazyOp.SELECT] = 'users';
-    q[LazyOp.PROPERTIES] = ['id'];
-    q[LazyOp.WHERE] = [['id', '=', i]];
-    q.queryString();
-    q.destroy();
+    try {
+      q[LazyOp.SELECT] = 'users';
+      q[LazyOp.PROPERTIES] = ['id'];
+      q[LazyOp.WHERE] = [['id', '=', i]];
+      q.queryString();
+
+      const cpy = q.clone();
+      try {
+        cpy.queryString();
+      } finally {
+        cpy.destroy();
+      }
+
+      const pg = q.convertTo(DBMS_TYPE.Postgres);
+      try {
+        pg.queryString();
+      } finally {
+        pg.destroy();
+      }
+    } finally {
+      q.destroy();
+    }
   }
 });
 

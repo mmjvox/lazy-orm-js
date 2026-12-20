@@ -88,14 +88,14 @@ const sql = q.queryString();
 #### Nested WHERE & Parameterized Queries
 
 ```js
-import { LazyOp, PostgreLazy, Where } from 'lazy-orm-js';
+import { LazyOp, PostgreLazy } from 'lazy-orm-js';
 
 const q = new PostgreLazy();
 q[LazyOp.SELECT] = 'users';
 q[LazyOp.PROPERTIES] = ['id', 'username'];
 q[LazyOp.WHERE] = [
-  [['age', '>=', 18], Where.AND, ['active', '=', true]],
-  Where.OR,
+  [['age', '>=', 18], 'AND', ['active', '=', true]],
+  'OR',
   ['role', '=', 'admin'],
 ];
 
