@@ -108,10 +108,7 @@ test('UPDATE with property assignments and WHERE', () => {
     q[LazyOp.WHERE] = [['id', '=', 10]];
 
     const sql = q.queryString();
-    assert.ok(sql.includes('UPDATE admins'), sql);
-    assert.ok(sql.includes('SET'), sql);
-    assert.ok(sql.includes('WHERE'), sql);
-    assert.ok(sql.includes("WHERE (`id` = '10')"), sql);
+    assert.is(sql, "UPDATE admins SET `disabled`=true,`tries`='3' WHERE (`id` = '10') ;");
   } finally {
     q.destroy();
   }
